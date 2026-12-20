@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Dynamic Island Bridge",
+  "version": "1.2.0",
+  "description": "Menghubungkan tab YouTube, YouTube Music, Google Meet, Microsoft Teams dan Zoom ke aplikasi Dynamic Island di komputer ini. Lokal saja, tanpa server/internet.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApjRmqXlejhmsP/SZr0W9bqL2/lBHYiejDBa97aKwP/USkU6icV6oH2EQd93qLB7pomVYaX1/qQAjtm3f3XS6D1dV+5jtGRriXmqlHpEKU/oSm+rTbwl+JmfRrqAHy1DcCg2vQjSQVKVJFgVh06kpFnqW7MpPsYVrL8zl3eIAVJ7RtiqtO1MoJcpDvu5Ko2yxhBo+gETu2ibM92T8o5lJ9JqEYfWpFQHqmZ3akvOKrv991QtdH/UYWMs0WmvwsSQmd6spw/zS3ewT5CLD9qLuK/7un+oqhtWYQ3ZhX5WlbJnNa+8S5eWzfiH5C9MEaxKN5j/b/1UH8IdoMygqVOWBeQIDAQAB",
+  "permissions": ["nativeMessaging", "scripting", "alarms"],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://music.youtube.com/*",
+    "https://meet.google.com/*",
+    "https://teams.microsoft.com/*",
+    "https://teams.live.com/*",
+    "https://teams.cloud.microsoft/*",
+    "https://*.zoom.us/*"
+  ],
+  "background": { "service_worker": "background.js" }
+}
