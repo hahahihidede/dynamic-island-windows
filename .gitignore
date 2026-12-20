@@ -1,0 +1,23 @@
+# Lingkungan Python & cache
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Installer/arsip yang diunduh (jangan ikut di-commit)
+*.exe
+*.msi
+*.zip
+
+# Bahan mentah ikon (ikon jadi ada di assets/icon.png & icon.ico)
+assets/icon_source.*
+
+# Data pribadi tidak pernah disimpan di folder ini (ada di %APPDATA%\DynamicIsland),
+# tapi untuk berjaga-jaga:
+settings.json
+bridge.key
+*.key
+*.pem
+*.log
+Thumbs.db
+desktop.ini
