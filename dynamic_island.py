@@ -290,6 +290,8 @@ def _strip_our_hook(data):
 
 
 def install_claude_hook(path=CLAUDE_SETTINGS):
+    if not (APP_DIR / HOOK_MARK).exists():
+        raise FileNotFoundError(f"{HOOK_MARK} tidak ada di folder aplikasi")
     data = _read_claude_settings(path)  # error JSON -> tidak menimpa apa pun
     backup = path.with_name(path.name + ".bak-dynamicisland")
     if path.exists() and not backup.exists():
@@ -2905,9 +2907,10 @@ class ControlPanel(QWidget):
                                "Paket notifikasi Windows belum terpasang (jalankan install.bat)."))
         self.claude_status = QLabel()
         cl.addWidget(self.claude_status)
-        cl.addWidget(self._dim("Claude Code: izinkan/tolak permintaan izin langsung dari island. Jika island "
-                               "mati, tidak dijawab 110 detik, atau dipilih 'Tanya di aplikasi', dialog normal "
-                               "Claude Code tetap muncul. Tidak pernah mengizinkan otomatis."))
+        self.claude_desc = self._dim("Claude Code: izinkan/tolak permintaan izin langsung dari island. Jika island "
+                                     "mati, tidak dijawab 110 detik, atau dipilih 'Tanya di aplikasi', dialog normal "
+                                     "Claude Code tetap muncul. Tidak pernah mengizinkan otomatis.")
+        cl.addWidget(self.claude_desc)
         crow = QHBoxLayout()
         self.btn_claude = QPushButton()
         self.btn_claude.clicked.connect(self._toggle_claude_hook)
@@ -3048,6 +3051,10 @@ class ControlPanel(QWidget):
         else:
             self.browser_status.setText("⚪ Belum dipasang")
         hook = is_claude_hook_installed()
+        # fitur opsional: hanya tampil jika claude_approval_hook.py ada (atau sudah terpasang, agar bisa dilepas)
+        available = (APP_DIR / HOOK_MARK).exists() or hook
+        for w in (self.claude_status, self.claude_desc, self.btn_claude):
+            w.setVisible(available)
         self.claude_status.setText("🟢 Approval Claude Code terpasang" if hook else "⚪ Approval Claude Code belum dipasang")
         self.btn_claude.setText("Hapus dari Claude Code" if hook else "Pasang ke Claude Code")
         self.btn_toggle.setText("Sembunyikan island" if self.island.isVisible() else "Tampilkan island")

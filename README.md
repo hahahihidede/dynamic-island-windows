@@ -33,7 +33,7 @@
 |---|---|
 | <img src="docs/media.png" width="380"> | **🎵 Kontrol media apa pun** — YouTube, YouTube Music, Spotify, VLC, Windows Media Player, dan aplikasi lain yang tampil di kontrol media Windows. Play/pause, lagu berikutnya/sebelumnya, cover album, dan **bar posisi**: klik atau geser untuk lompat ke bagian mana pun, scroll untuk maju/mundur 5 detik. |
 | <img src="docs/meet.png" width="380"> | **🎥 Rapat online** — Google Meet, Microsoft Teams, dan Zoom (web maupun aplikasi desktop): nyalakan/matikan mic, kamera, dan share screen tanpa pindah jendela. Beberapa aplikasi sekaligus? Geser kiri/kanan antar halaman. |
-| <img src="docs/approval.png" width="380"> | **✅ Approval di satu tempat** — dialog konfirmasi aplikasi ("Simpan? Ya/Tidak"), notifikasi Windows, dan permintaan izin **Claude Code** muncul di island. Klik Izinkan/Tolak tanpa mencari jendelanya. |
+| <img src="docs/approval.png" width="380"> | **✅ Approval di satu tempat** — dialog konfirmasi aplikasi ("Simpan? Ya/Tidak") dan notifikasi Windows (Teams, WhatsApp, Grok, dll.) muncul di island. Jawab atau buka aplikasinya tanpa mencari jendelanya. |
 | <img src="docs/picker.png" width="380"> | **🚀 Pintasan pilihan Anda** — pilih aplikasi yang tampil di island saat pertama dibuka, ubah urutannya, dan tambahkan **aplikasi web sendiri** (Notion, Trello, Jira, dll.) lewat tombol **+**. |
 | <img src="docs/light.png" width="380"> | **🌗 Tema gelap & cerah**, volume Windows/per aplikasi, indikator baterai, jam, CPU & RAM, daftar aplikasi yang berjalan (bisa ditutup dari island), plus mode **notifikasi mati** saat butuh fokus. |
 
@@ -98,11 +98,6 @@ Island berada di tengah atas layar. Tidak ada yang diputar → menampilkan jam &
 
 Klik ikon lonceng. Island hanya menampilkan kontrol play/pause serta tombol sembunyikan/tutup. Tidak ada approval, notifikasi, atau pemindaian dialog.
 
-### Approval Claude Code (opsional)
-
-Pengaturan → bagian **Persetujuan** → **Pasang ke Claude Code**. Permintaan izin Claude Code lalu muncul di island dengan tombol Izinkan / Tolak / Tanya di aplikasi.
-Island **tidak pernah mengizinkan otomatis**: jika island ditutup atau tidak dijawab dalam 110 detik, dialog normal Claude Code tetap muncul. File pengaturan Claude Anda dicadangkan dulu dan bisa dilepas kapan saja dengan tombol yang sama.
-
 ## 🌐 Kontrol tab YouTube, YT Music, Meet, Teams & Zoom (opsional)
 
 Media di Chrome/Edge sudah bisa di-play/pause tanpa langkah ini. Ekstensi kecil ini menambahkan kontrol per tab (mic/kamera/share untuk rapat web, posisi video yang lebih akurat, beberapa tab sekaligus):
@@ -157,7 +152,7 @@ Pin ulang dari Start Menu (bukan dari jendela yang berjalan). Untuk ikon Desktop
 
 ## 🧹 Uninstall
 
-Klik dua kali **`uninstall.bat`**. Island ditutup, lalu shortcut, jalan otomatis, integrasi browser, dan hook Claude Code dihapus. Anda juga bisa memilih untuk menghapus pengaturan. Setelah itu folder proyek boleh dihapus. Ekstensi browser dihapus manual dari `chrome://extensions`.
+Klik dua kali **`uninstall.bat`**. Island ditutup, lalu shortcut, jalan otomatis, dan integrasi browser dihapus. Anda juga bisa memilih untuk menghapus pengaturan. Setelah itu folder proyek boleh dihapus. Ekstensi browser dihapus manual dari `chrome://extensions`.
 
 ## 🗂 Struktur proyek
 
@@ -167,7 +162,6 @@ sources.py               sumber data: media Windows, notifikasi, tab browser, ap
 winsys.py                fungsi Windows: volume, jendela, hotkey, UI Automation
 netguard.py              pemblokir koneksi internet (dimuat paling awal)
 chrome_host.py           jembatan lokal ekstensi browser ↔ island (native messaging)
-claude_approval_hook.py  hook approval Claude Code (opsional)
 chrome_extension/        ekstensi Chrome/Edge (opsional)
 install.bat / uninstall.bat / run.bat
 ```
