@@ -5,7 +5,8 @@
 <p align="center">
   <b>Dynamic Island ala iPhone untuk Windows 10/11</b> — kontrol musik, video, rapat online, screenshot,
   dan approval langsung dari pulau kecil di atas layar.<br>
-  <sub>100% lokal · tidak punya koneksi internet sendiri · ringan (± 0,4% CPU, ± 60 MB RAM)</sub>
+  <sub>100% lokal · tidak punya koneksi internet sendiri · ringan (± 0,4% CPU, ± 60 MB RAM)</sub><br>
+  <sub>🌐 Tampilan tersedia dalam <b>Bahasa Indonesia</b> & <b>English</b>. The app UI is available in English too.</sub>
 </p>
 
 <p align="center">
@@ -33,6 +34,8 @@
 |---|---|
 | <img src="docs/media.png" width="380"> | **🎵 Kontrol media apa pun** — YouTube, YouTube Music, Spotify, VLC, Windows Media Player, dan aplikasi lain yang tampil di kontrol media Windows. Play/pause, lagu berikutnya/sebelumnya, cover album, dan **bar posisi**: klik atau geser untuk lompat ke bagian mana pun, scroll untuk maju/mundur 5 detik. |
 | <img src="docs/meet.png" width="380"> | **🎥 Rapat online** — Google Meet, Microsoft Teams, dan Zoom (web maupun aplikasi desktop): nyalakan/matikan mic, kamera, dan share screen tanpa pindah jendela. Beberapa aplikasi sekaligus? Geser kiri/kanan antar halaman. |
+| <img src="docs/meeting.png" width="380"> | **👥 Mode rapat** — saat Meet, Teams, atau Zoom dimulai, island menawarkan *“Masuk mode rapat?”*. Jika ya, island hanya berisi kontrol **mic, kamera, dan share layar**: tanpa pintasan, volume, atau notifikasi yang mengganggu. Mode ini mati sendiri setelah rapat selesai, atau bisa dinyalakan manual kapan saja. |
+| <img src="docs/english.png" width="380"> | **🌐 Bahasa Indonesia & English** — ganti bahasa dengan satu klik lewat tombol 🌐 di Pengaturan, jendela pintasan, klik kanan island, atau ikon tray. Instalasi baru otomatis mengikuti bahasa Windows. |
 | <img src="docs/approval.png" width="380"> | **✅ Approval di satu tempat** — dialog konfirmasi aplikasi ("Simpan? Ya/Tidak") dan notifikasi Windows (Teams, WhatsApp, Grok, dll.) muncul di island. Jawab atau buka aplikasinya tanpa mencari jendelanya. |
 | <img src="docs/picker.png" width="380"> | **🚀 Pintasan pilihan Anda** — pilih aplikasi yang tampil di island saat pertama dibuka, ubah urutannya, dan tambahkan **aplikasi web sendiri** (Notion, Trello, Jira, dll.) lewat tombol **+**. |
 | <img src="docs/light.png" width="380"> | **🌗 Tema gelap & cerah**, volume Windows/per aplikasi, indikator baterai, jam, CPU & RAM, daftar aplikasi yang berjalan (bisa ditutup dari island), plus mode **notifikasi mati** saat butuh fokus. |
@@ -72,7 +75,7 @@ Island berada di tengah atas layar. Tidak ada yang diputar → menampilkan jam &
 | **Klik dua kali** island yang sudah digeser | Kembali ke tengah atas |
 | **Panah ‹ ›** atau **scroll** di area kontrol | Pindah antar aplikasi (musik, rapat, kamera, …) |
 | **Klik / geser bar merah** | Lompat ke posisi video/lagu · scroll di bar = ±5 detik |
-| **Klik kanan** island | Menu: pengaturan, daftar aplikasi, kembalikan ke tengah, notifikasi, sembunyikan, keluar |
+| **Klik kanan** island | Menu: pengaturan, daftar aplikasi, kembalikan ke tengah, mode rapat, notifikasi, ganti bahasa, sembunyikan, keluar |
 
 | Shortcut | Fungsi |
 |---|---|
@@ -81,7 +84,7 @@ Island berada di tengah atas layar. Tidak ada yang diputar → menampilkan jam &
 
 ### Baris bawah panel
 
-`🔋 baterai · jam · CPU · RAM` lalu tombol: **☰** aplikasi yang berjalan · **⚙** pengaturan · **🔔** notifikasi nyala/mati · **👁** sembunyikan · **✕** keluar.
+`🔋 baterai · jam · CPU · RAM` lalu tombol: **☰** aplikasi yang berjalan · **⚙** pengaturan · **👥** mode rapat · **🔔** notifikasi nyala/mati · **👁** sembunyikan · **✕** keluar.
 
 ### Pintasan aplikasi
 
@@ -93,6 +96,18 @@ Island berada di tengah atas layar. Tidak ada yang diputar → menampilkan jam &
 
 - **Screenshot** → island mengecil, lalu pilih area seperti biasa. Hasil muncul di island dengan tombol **Salin / Buka / Folder**.
 - **Rekam layar** → membuka perekam Snipping Tool. Setelah Anda menekan Stop, video muncul di island.
+
+### Mode rapat 👥
+
+- **Otomatis:** saat rapat Meet/Teams/Zoom terdeteksi, island bertanya *“Masuk mode rapat?”*: pilih **Mode rapat** atau **Tidak**. Pertanyaan hanya muncul sekali per rapat dan hilang sendiri setelah 40 detik.
+- **Manual:** klik ikon **👥** di baris bawah, klik kanan island → *Masuk mode rapat*, atau lewat Pengaturan.
+- Selama mode rapat, island hanya menampilkan **Mikrofon · Kamera · Share layar**. Notifikasi media dan kartu notifikasi tidak muncul.
+- Mode rapat mati sendiri ±15 detik setelah rapat berakhir. Klik **👥** hijau untuk keluar lebih cepat.
+- Tidak ingin ditawari? Matikan *Tawarkan mode rapat saat rapat dimulai* di Pengaturan.
+
+### Ganti bahasa 🌐
+
+Klik tombol **🌐 English** di pojok kanan atas Pengaturan (atau klik kanan island → 🌐). Semua teks langsung berganti tanpa restart. Klik **🌐 Bahasa Indonesia** untuk kembali.
 
 ### Mode "notifikasi mati" 🔕
 
@@ -160,6 +175,7 @@ Klik dua kali **`uninstall.bat`**. Island ditutup, lalu shortcut, jalan otomatis
 dynamic_island.py        aplikasi utama: island, panel pengaturan, jendela pilih pintasan
 sources.py               sumber data: media Windows, notifikasi, tab browser, aplikasi rapat
 winsys.py                fungsi Windows: volume, jendela, hotkey, UI Automation
+i18n.py                  teks bahasa Inggris (tampilan Bahasa Indonesia / English)
 netguard.py              pemblokir koneksi internet (dimuat paling awal)
 chrome_host.py           jembatan lokal ekstensi browser ↔ island (native messaging)
 chrome_extension/        ekstensi Chrome/Edge (opsional)

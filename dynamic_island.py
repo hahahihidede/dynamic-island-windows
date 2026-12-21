@@ -53,6 +53,7 @@ except ImportError:
     psutil = None
 
 import winsys
+from i18n import tr, set_language, language as current_language, system_language, LANGUAGES
 from sources import (SessionHub, MEDIA_API, TOAST_API, MEETING_KINDS, KIND_LABEL, APPROVAL_WORDS,
                      CONFIG_DIR, bridge_key)
 
@@ -82,6 +83,7 @@ G = {  # glyph Segoe Fluent Icons / MDL2
     "apps": "\uE71D", "settings": "\uE713", "hide": "\uED1A", "power": "\uE7E8", "close": "\uE711",
     "back": "\uE72B", "shield": "\uE83D", "bell": "\uEA8F", "quiet": "\uE708", "chat": "\uE8BD",
     "edit": "\uE70F", "stop": "\uE71A", "camera": "\uE722", "record": "\uE7C8", "copy": "\uE8C8", "video": "\uE714",
+    "people": "\uE716",
 }
 
 KIND_COLOR = {"youtube": QColor(255, 0, 0), "youtube_music": QColor(230, 0, 50),
@@ -136,10 +138,17 @@ DEFAULTS = {
     "volume_target": "windows",  # windows | app
     "pos": None,                 # [center_x, top]
     "quiet_mode": False,         # notifikasi mati: hanya kontrol media + sembunyikan/tutup
+    "meeting_prompt": True,      # tawarkan "mode rapat" saat rapat (Meet/Teams/Zoom) terdeteksi
+    "language": None,            # id | en (None = Indonesia; instalasi baru ikut bahasa Windows)
     "launchers": None,           # urutan key pintasan yang tampil di island (None = default)
     "custom_launchers": [],      # aplikasi web tambahan: [{"key", "label", "url"}]
     "blocked_apps": [],
 }
+
+
+def language_switch_label():
+    """Label tombol ganti bahasa: nama bahasa tujuan, dalam bahasanya sendiri."""
+    return "🌐  " + LANGUAGES["en" if current_language() == "id" else "id"]
 
 
 class Settings:
@@ -156,6 +165,7 @@ class Settings:
         if "launchers" not in stored and CONFIG_FILE.exists():
             # pengguna versi lama: pertahankan pintasan yang selama ini tampil
             self.data["launchers"] = list(LEGACY_LAUNCHERS)
+        set_language(self.data.get("language") or "id")
 
     def get(self, key):
         return self.data.get(key, DEFAULTS.get(key))
@@ -236,7 +246,7 @@ def install_browser_integration():
     bat = native_dir / "chrome_host.bat"
     # -I = mode terisolasi: tidak memuat modul dari folder/variabel lingkungan lain
     bat.write_text(f'@echo off\r\n"{python_exe(False)}" -I "{APP_DIR / "chrome_host.py"}" %*\r\n',
-                   encoding="utf-8")
+                   encoding="utf-8", newline="")
     manifest = {"name": NATIVE_HOST_NAME, "description": "Dynamic Island - jembatan lokal",
                 "path": str(bat), "type": "stdio",
                 "allowed_origins": [f"chrome-extension://{EXTENSION_ID}/"]}
@@ -261,6 +271,30 @@ def is_browser_integration_installed():
             return Path(winreg.QueryValueEx(key, "")[0]).exists()
     except OSError:
         return False
+
+
+def browser_integration_points_here():
+    """True jika jembatan Chrome/Edge menjalankan chrome_host.py dari folder aplikasi INI."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, NATIVE_REG_KEYS[0]) as key:
+            manifest = json.loads(Path(winreg.QueryValueEx(key, "")[0]).read_text(encoding="utf-8"))
+        bat = Path(manifest["path"]).read_text(encoding="utf-8", errors="replace")
+        return (f'"{APP_DIR / "chrome_host.py"}"'.lower() in bat.lower()
+                and f'"{python_exe(False)}"'.lower() in bat.lower()
+                and manifest.get("allowed_origins") == [f"chrome-extension://{EXTENSION_ID}/"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def repair_browser_integration():
+    """Integrasi terpasang tapi menunjuk ke salinan/folder lain (mis. aplikasi dipindah) -> arahkan ke sini."""
+    try:
+        if is_browser_integration_installed() and not browser_integration_points_here():
+            install_browser_integration()
+            return True
+    except OSError:
+        pass
+    return False
 
 
 CLAUDE_SETTINGS = Path.home() / ".claude" / "settings.json"
@@ -297,8 +331,11 @@ def install_claude_hook(path=CLAUDE_SETTINGS):
     if path.exists() and not backup.exists():
         backup.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
     _strip_our_hook(data)
+    # program & argumen terpisah: di Windows tanpa Git Bash, Claude Code menjalankan "command" lewat PowerShell,
+    # yang menolak bentuk '"python.exe" -I "..."' (hook gagal -> permintaan ikut terblokir).
     data.setdefault("hooks", {}).setdefault("PermissionRequest", []).append(
-        {"matcher": "*", "hooks": [{"type": "command", "command": claude_hook_command(), "timeout": 120}]})
+        {"matcher": "*", "hooks": [{"type": "command", "command": str(python_exe(False)),
+                                    "args": ["-I", str(APP_DIR / HOOK_MARK)], "timeout": 120}]})
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
@@ -805,6 +842,16 @@ class DynamicIsland(QWidget):
     open_launchers = Signal()
     visibility_changed = Signal(bool)
     quiet_changed = Signal(bool)
+    language_changed = Signal(str)
+
+    def toggle_language(self):
+        self.set_language("en" if current_language() == "id" else "id")
+
+    def set_language(self, code):
+        self.settings.set("language", code)
+        set_language(code)
+        self.update()
+        self.language_changed.emit(current_language())
 
     def __init__(self, settings, hub, audio):
         super().__init__()
@@ -856,6 +903,10 @@ class DynamicIsland(QWidget):
         self.tools = ToolAppWorker()
         self.tools.enabled = not settings.get("quiet_mode")
         self.tools.updated.connect(self._on_tools)
+        # mode rapat: island hanya menampilkan kontrol rapat (mic, kamera, share)
+        self.meeting_mode = False
+        self._meet_offered = set()     # rapat yang sudah ditawari (sekali per rapat)
+        self._meeting_seen = 0.0       # terakhir kali ada rapat saat mode rapat aktif
 
         # posisi (pusat-x & atas), bisa digeser
         pos = settings.get("pos")
@@ -973,7 +1024,11 @@ class DynamicIsland(QWidget):
 
     LAUNCH_ROW_H = 54
 
+    MEETING_H = 222
+
     def _expanded_height(self):
+        if self.meeting_mode:
+            return self.MEETING_H
         if self.quiet:
             return 206 + self._seek_h()
         h = 244 + self._seek_h() + self.LAUNCH_ROW_H * self._launch_rows()
@@ -1072,6 +1127,71 @@ class DynamicIsland(QWidget):
         self.quiet_changed.emit(bool(on))
         self.update()
 
+    def set_meeting_mode(self, on, key=None):
+        """Mode rapat: island hanya berisi kontrol rapat (mic, kamera, share) — tanpa pintasan,
+        volume, pratinjau, notifikasi media atau kartu notifikasi. Keluar otomatis saat rapat selesai."""
+        on = bool(on)
+        if on and self.quiet:
+            self.set_quiet(False)  # mode senyap menyembunyikan rapat; mode rapat butuh kontrolnya
+        self.meeting_mode = on
+        # 0 = belum ada rapat sejak mode dinyalakan manual (tunggu, jangan keluar otomatis)
+        self._meeting_seen = time.time() if (on and key) else 0.0
+        # kartu tawaran rapat tidak relevan lagi
+        for a in [a for a in self.approvals if a["source"] == "meeting"]:
+            self._hidden_approvals.add(a["id"])
+            self.remove_approval(a["id"])
+        if on:
+            self.notify_timer.stop()
+            self.preview.set_target(0, False)
+            self.preview_img = None
+            for a in list(self.approvals):
+                if a["source"] in ("toast", "dialog"):
+                    self._hidden_approvals.add(a["id"])
+                    self.remove_approval(a["id"])
+                elif a["source"] == "pipe":
+                    self.hub.pipe.answer(a["id"], "ask")  # aplikasinya menampilkan dialognya sendiri
+                    self.remove_approval(a["id"])
+            if key:
+                self.selected_key = key
+                self.manual_until = time.time() + 30
+        self.refresh_active()
+        if self.mode in (self.MODE_APPS, self.MODE_NOTIFY) or (on and self.mode == self.MODE_APPROVAL
+                                                               and not self.approvals):
+            self.set_mode(self.MODE_COMPACT)
+        else:
+            self._animate(fade=False)
+        self.update()
+
+    def _check_meetings(self):
+        """Tawarkan mode rapat saat rapat baru terdeteksi; keluar otomatis saat rapat selesai."""
+        meetings = [s for s in self.sessions if s["kind"] in MEETING_KINDS and self.settings.is_allowed(s["app_id"])]
+        keys = {s["key"] for s in meetings}
+        # rapat yang sudah selesai -> hapus kartu tawarannya
+        for a in [a for a in self.approvals if a["source"] == "meeting" and a["meet_key"] not in keys]:
+            self.remove_approval(a["id"])
+        now = time.time()
+        if self.meeting_mode:
+            self._meet_offered |= keys  # keluar manual di tengah rapat -> jangan ditawari lagi
+            if meetings:
+                self._meeting_seen = now
+            elif self._meeting_seen and now - self._meeting_seen > 15:
+                self.set_meeting_mode(False)
+                self._notify_force(G["people"], "Mode rapat selesai", "Rapat sudah berakhir", GREEN)
+            return
+        if not self.settings.get("meeting_prompt") or self.quiet:
+            self._meet_offered |= keys
+            return
+        for s in meetings:
+            if s["key"] in self._meet_offered:
+                continue
+            self._meet_offered.add(s["key"])
+            self.add_approval({
+                "id": f"meet:{s['key']}", "source": "meeting", "meet_key": s["key"], "app": s["app_name"],
+                "title": "Rapat terdeteksi. Masuk mode rapat?",
+                "text": "Island hanya menampilkan kontrol rapat (mic, kamera, share) sampai rapat selesai.",
+                "buttons": [("enter", "Mode rapat"), ("skip", "Tidak")],
+            })
+
     def _notify_force(self, *args):
         """Pesan balasan atas klik pengguna sendiri (tetap tampil walau mode senyap)."""
         if self.mode in (self.MODE_COMPACT, self.MODE_NOTIFY):
@@ -1080,7 +1200,7 @@ class DynamicIsland(QWidget):
             self.notify_timer.start()
 
     def notify(self, icon, title, subtitle="", color=GREEN, session=None):
-        if self.quiet:
+        if self.quiet or self.meeting_mode:
             return
         if self.mode != self.MODE_COMPACT and self.mode != self.MODE_NOTIFY:
             return
@@ -1204,6 +1324,7 @@ class DynamicIsland(QWidget):
     def on_sessions(self, sessions):
         self.sessions = sessions
         self.refresh_active()
+        self._check_meetings()
 
     def _on_tools(self, tools):
         new_keys = {t["key"] for t in tools} - {t["key"] for t in self.tool_sessions}
@@ -1218,7 +1339,9 @@ class DynamicIsland(QWidget):
         had = self.current() is not None
         self.pages = [s for s in self.sessions + self.tool_sessions if self.settings.is_allowed(s["app_id"])
                       and (s["title"] or s["kind"] in MEETING_KINDS)]
-        if self.quiet:  # mode senyap: hanya media (lagu/video)
+        if self.meeting_mode:  # mode rapat: hanya rapat
+            self.pages = [s for s in self.pages if s["kind"] in MEETING_KINDS]
+        elif self.quiet:  # mode senyap: hanya media (lagu/video)
             self.pages = [s for s in self.pages if s["kind"] not in MEETING_KINDS and s["kind"] not in NON_MEDIA_KINDS]
         cur = self.current()
         auto = time.time() > self.manual_until
@@ -1442,7 +1565,8 @@ class DynamicIsland(QWidget):
             subprocess.Popen(["explorer.exe", "/select,", os.path.normpath(path)])
 
     def add_approval(self, item):
-        if self.quiet and item["source"] != "capture":
+        if (self.quiet and item["source"] != "capture") or \
+                (self.meeting_mode and item["source"] not in ("capture", "meeting")):
             if item["source"] == "pipe":
                 self.hub.pipe.answer(item["id"], "ask")
             return
@@ -1504,7 +1628,8 @@ class DynamicIsland(QWidget):
     def _expire_toasts(self):
         old = [a["id"] for a in self.approvals
                if (a["source"] == "toast" and time.time() - a["time"] > 45)
-               or (a["source"] == "capture" and time.time() - a["time"] > 25)]
+               or (a["source"] == "capture" and time.time() - a["time"] > 25)
+               or (a["source"] == "meeting" and time.time() - a["time"] > 40)]
         for aid in old:
             self.remove_approval(aid)
 
@@ -1518,6 +1643,11 @@ class DynamicIsland(QWidget):
         elif src == "capture":
             self.remove_approval(item["id"])
             self._capture_action(item, key)
+            return
+        elif src == "meeting":
+            self.remove_approval(item["id"])
+            if key == "enter":
+                self.set_meeting_mode(True, item["meet_key"])
             return
         elif src == "toast":
             if key == "open":
@@ -1684,14 +1814,17 @@ class DynamicIsland(QWidget):
 
     def _context_menu(self, pos):
         menu = QMenu()
-        menu.addAction("Pengaturan…", self.open_settings.emit)
-        menu.addAction("Aplikasi yang berjalan", self.open_apps)
-        menu.addAction("Kembalikan ke tengah atas (Ctrl+Alt+Home)", self.reset_position)
-        menu.addAction("Nyalakan notifikasi" if self.quiet else "Matikan notifikasi",
+        menu.addAction(tr("Pengaturan…"), self.open_settings.emit)
+        menu.addAction(tr("Aplikasi yang berjalan"), self.open_apps)
+        menu.addAction(tr("Kembalikan ke tengah atas (Ctrl+Alt+Home)"), self.reset_position)
+        menu.addAction(tr("Keluar dari mode rapat") if self.meeting_mode else tr("Masuk mode rapat"),
+                       lambda: self.set_meeting_mode(not self.meeting_mode))
+        menu.addAction(tr("Nyalakan notifikasi") if self.quiet else tr("Matikan notifikasi"),
                        lambda: self.set_quiet(not self.quiet))
+        menu.addAction(language_switch_label(), self.toggle_language)
         menu.addSeparator()
-        menu.addAction("Sembunyikan (Ctrl+Alt+I)", self.hide_island)
-        menu.addAction("Keluar", quit_app)
+        menu.addAction(tr("Sembunyikan (Ctrl+Alt+I)"), self.hide_island)
+        menu.addAction(tr("Keluar"), quit_app)
         menu.exec(pos)
 
     def _on_button(self, name):
@@ -1717,6 +1850,8 @@ class DynamicIsland(QWidget):
             return quit_app()
         if name == "bar_quiet":
             return self.set_quiet(not self.quiet)
+        if name == "bar_meeting":
+            return self.set_meeting_mode(not self.meeting_mode)
         if name.startswith("launch:"):
             key = name[7:]
             if key == "__add__":
@@ -1732,7 +1867,7 @@ class DynamicIsland(QWidget):
                 self.collapse()
                 ok = launch_app(spec[4])
                 if not ok:
-                    QTimer.singleShot(500, lambda: self._notify_force(G["close"], f"{spec[1]} tidak ditemukan",
+                    QTimer.singleShot(500, lambda: self._notify_force(G["close"], tr("{name} tidak ditemukan").format(name=tr(spec[1])),
                                                                       "Belum terpasang di komputer ini", ORANGE))
             return
         if name == "vol_target":
@@ -1809,7 +1944,8 @@ class DynamicIsland(QWidget):
     def _text(self, p, rect, text, font, color, align=Qt.AlignLeft | Qt.AlignVCenter):
         p.setFont(font)
         p.setPen(color)
-        p.drawText(rect, align, QFontMetrics(font).elidedText(text or "", Qt.ElideRight, int(rect.width())))
+        # tr(): label tetap (tombol, nama pintasan, status) ikut bahasa yang dipilih; teks lain tidak berubah
+        p.drawText(rect, align, QFontMetrics(font).elidedText(tr(text or ""), Qt.ElideRight, int(rect.width())))
 
     def _cursor(self):
         return QPointF(self.mapFromGlobal(QCursor.pos()))
@@ -1975,7 +2111,7 @@ class DynamicIsland(QWidget):
         if self.approvals:
             self._text(p, QRectF(pad, 0, 24, r.height()), G["shield"], self._icon_font(14), ORANGE, Qt.AlignCenter)
             self._text(p, QRectF(pad + 26, 0, r.width() - 2 * pad - 26, r.height()),
-                       f"{len(self.approvals)} butuh persetujuan", self._font(12, QFont.DemiBold), self.pal["text"])
+                       tr("{n} butuh persetujuan").format(n=len(self.approvals)),self._font(12, QFont.DemiBold), self.pal["text"])
             return
         if cur:
             s = r.height() - 12
@@ -1996,6 +2132,11 @@ class DynamicIsland(QWidget):
             elif len(self.pages) > 1:
                 self._text(p, QRectF(pad + s + 4, 0, 30, r.height()), f"+{len(self.pages) - 1}",
                            self._font(11, QFont.DemiBold), self.pal["dim"])
+        elif self.meeting_mode:
+            self._text(p, QRectF(pad, 0, 20, r.height()), G["people"], self._icon_font(13), GREEN, Qt.AlignCenter)
+            if r.width() >= 120:
+                self._text(p, QRectF(pad + 26, 0, r.width() - 2 * pad - 26, r.height()), "Mode rapat",
+                           self._font(12, QFont.DemiBold), self.pal["text"])
         else:
             self._text(p, QRectF(pad, 0, 60, r.height()), datetime.now().strftime("%H:%M"),
                        self._font(13, QFont.DemiBold), self.pal["text"])
@@ -2198,18 +2339,24 @@ class DynamicIsland(QWidget):
         pad = 20
         y = r.height() - 40
         status = [datetime.now().strftime("%H:%M")]
-        if self.quiet:
-            status.append("Notifikasi mati")
+        if self.meeting_mode:
+            status.append(tr("Mode rapat"))
+        elif self.quiet:
+            status.append(tr("Notifikasi mati"))
         else:
             if psutil is not None and self.settings.get("show_stats"):
                 status += [f"CPU {self.cpu:.0f}%", f"RAM {self.ram:.0f}%"]
         # kanan -> kiri. Tombol ✕ (tutup island) sengaja bukan ikon power agar tidak dikira shutdown.
-        buttons = [("bar_close", G["close"], RED, "Tutup Dynamic Island"), ("bar_hide", G["hide"], None, "Sembunyikan"),
-                   ("bar_quiet", G["quiet"] if self.quiet else G["bell"], ORANGE if self.quiet else None,
-                    "Nyalakan notifikasi" if self.quiet else "Matikan notifikasi")]
-        if not self.quiet:
-            buttons += [("bar_settings", G["settings"], None, "Pengaturan"), ("bar_apps", G["apps"], None,
-                                                                                 "Aplikasi berjalan")]
+        buttons = [("bar_close", G["close"], RED, "Tutup Dynamic Island"), ("bar_hide", G["hide"], None, "Sembunyikan")]
+        if self.meeting_mode:
+            buttons.append(("bar_meeting", G["people"], GREEN, "Keluar dari mode rapat"))
+        else:
+            buttons += [("bar_quiet", G["quiet"] if self.quiet else G["bell"], ORANGE if self.quiet else None,
+                         "Nyalakan notifikasi" if self.quiet else "Matikan notifikasi"),
+                        ("bar_meeting", G["people"], None, "Masuk mode rapat")]
+            if not self.quiet:
+                buttons += [("bar_settings", G["settings"], None, "Pengaturan"), ("bar_apps", G["apps"], None,
+                                                                                     "Aplikasi berjalan")]
         x = r.width() - pad - 4
         cursor = self._cursor()
         tip = None
@@ -2223,6 +2370,10 @@ class DynamicIsland(QWidget):
         tx = pad
         if not tip and self.battery is not None:
             tx += self._draw_battery(p, pad, y + 14) + 8
+        if not tip:  # buang info paling belakang yang tidak muat, jangan dipotong "RA…"
+            fm = QFontMetrics(self._font(11))
+            while len(status) > 1 and fm.horizontalAdvance(" · ".join(status)) > x - tx - 6:
+                status.pop()
         self._text(p, QRectF(tx, y, x - tx - 6, 28), tip or " · ".join(status),
                    self._font(11, QFont.DemiBold if tip else QFont.Normal),
                    self.pal["text"] if tip else self.pal["dim"])
@@ -2291,6 +2442,17 @@ class DynamicIsland(QWidget):
             p.translate(self._slide, 0)
             self._draw_page(p, r, cur)
             p.restore()
+        elif self.meeting_mode:
+            self._text(p, QRectF(pad, 22, 40, 40), G["people"], self._icon_font(26), GREEN, Qt.AlignCenter)
+            self._text(p, QRectF(pad + 52, 22, r.width() - 2 * pad - 52, 24), "Mode rapat aktif",
+                       self._font(16, QFont.DemiBold), self.pal["text"])
+            self._text(p, QRectF(pad + 52, 46, r.width() - 2 * pad - 52, 18),
+                       "Menunggu rapat Meet, Teams atau Zoom…", self._font(12), self.pal["dim"])
+            p.setFont(self._font(11))
+            p.setPen(self.pal["faint"])
+            p.drawText(QRectF(pad, 86, r.width() - 2 * pad, 60), Qt.TextWordWrap | Qt.AlignTop,
+                       tr("Kontrol mic, kamera dan share muncul di sini begitu rapat dimulai. "
+                          "Mode ini mati sendiri setelah rapat selesai."))
         else:
             now = datetime.now()
             self._text(p, QRectF(pad, 14, r.width() - 2 * pad, 56), now.strftime("%H:%M"),
@@ -2304,7 +2466,14 @@ class DynamicIsland(QWidget):
         if n > 1:
             self._button(p, "page_prev", QRectF(0, 98, 20, 44), G["left"], 11, offset=False)
             self._button(p, "page_next", QRectF(r.width() - 20, 98, 20, 44), G["right"], 11, offset=False)
-        if self.quiet:
+        if self.meeting_mode:
+            if cur and cur["kind"] in MEETING_KINDS:
+                cx = r.width() / 2
+                for label, dx in (("Mikrofon", -60), ("Kamera", 0), ("Share layar", 60)):
+                    self._text(p, QRectF(cx + dx - 40, 147, 80, 14), label, self._font(10), self.pal["dim"],
+                               Qt.AlignCenter)
+            y, ph = 168, 0
+        elif self.quiet:
             y, ph = 150 + self._seek_h(), 0
         else:
             sh = self._seek_h()
@@ -2342,7 +2511,7 @@ class DynamicIsland(QWidget):
         self._draw_grip(p, r)
         self._button(p, "app_back", QRectF(pad, 16, 28, 28), G["back"], 12, offset=False)
         self._text(p, QRectF(pad + 36, 16, r.width() - 2 * pad - 36, 28),
-                   f"Aplikasi berjalan ({len(self.apps_list)})", self._font(14, QFont.DemiBold), self.pal["text"])
+                   tr("Aplikasi berjalan") + f" ({len(self.apps_list)})",self._font(14, QFont.DemiBold), self.pal["text"])
         y = 54
         if not self.apps_list:
             self._text(p, QRectF(pad, y, r.width() - 2 * pad, 30), "Tidak ada jendela aplikasi", self._font(12),
@@ -2369,7 +2538,7 @@ class DynamicIsland(QWidget):
             y += 34
         if len(self.apps_list) > 8:
             self._text(p, QRectF(pad, y, r.width() - 2 * pad, 10),
-                       f"scroll untuk lainnya · {self.apps_scroll + 1}-{self.apps_scroll + len(visible)}",
+                       tr("scroll untuk lainnya") + f" · {self.apps_scroll + 1}-{self.apps_scroll + len(visible)}",
                        self._font(10), self.pal["faint"], Qt.AlignCenter)
 
     def _draw_approval(self, p, r):
@@ -2379,18 +2548,20 @@ class DynamicIsland(QWidget):
         src = item["source"]
         if src == "capture":
             glyph, color = (G["camera"] if item["kind"] == "shot" else G["video"]), GREEN
+        elif src == "meeting":
+            glyph, color = G["people"], GREEN
         else:
             glyph, color = (G["bell"] if src == "toast" else G["shield"]), ORANGE
         self._text(p, QRectF(pad, 16, 22, 24), glyph, self._icon_font(15), color, Qt.AlignCenter)
         thumb = item.get("thumb")
         text_w = r.width() - 2 * pad
         if thumb is not None:
-            tr = QRectF(r.width() - pad - thumb.width(), 48, thumb.width(), thumb.height())
+            thumb_r = QRectF(r.width() - pad - thumb.width(), 48, thumb.width(), thumb.height())
             clip = QPainterPath()
-            clip.addRoundedRect(tr, 8, 8)
+            clip.addRoundedRect(thumb_r, 8, 8)
             p.save()
             p.setClipPath(clip, Qt.IntersectClip)
-            p.drawImage(tr, thumb)
+            p.drawImage(thumb_r, thumb)
             p.restore()
             self.buttons["appr:open#thumb"] = tr  # klik thumbnail = buka
             text_w -= thumb.width() + 12
@@ -2403,7 +2574,7 @@ class DynamicIsland(QWidget):
         p.setFont(self._font(12))
         p.setPen(self.pal["dim"])
         text = item.get("text") or ""
-        p.drawText(QRectF(pad, 74, text_w, 76), Qt.TextWordWrap | Qt.AlignTop, text[:400])
+        p.drawText(QRectF(pad, 74, text_w, 76), Qt.TextWordWrap | Qt.AlignTop, tr(text)[:400])
         buttons = item.get("buttons", [])[:4]
         if not buttons:
             return
@@ -2411,7 +2582,7 @@ class DynamicIsland(QWidget):
         bw = (r.width() - 2 * pad - gap * (len(buttons) - 1)) / len(buttons)
         for i, (key, label) in enumerate(buttons):
             rect = QRectF(pad + i * (bw + gap), r.height() - 52, bw, 34)
-            if key == "allow":
+            if key in ("allow", "enter"):
                 bg, fg = GREEN, QColor(255, 255, 255)
             elif key == "deny":
                 bg, fg = RED, QColor(255, 255, 255)
@@ -2497,23 +2668,31 @@ def launcher_pixmap(item, size=28):
 class LauncherPicker(QWidget):
     """Pilih pintasan yang tampil di island, atur urutan (drag), dan tambah aplikasi web sendiri."""
     saved = Signal()
+    language_requested = Signal()
 
     def __init__(self, settings, first_run=False):
         super().__init__()
         self.settings = settings
+        self.first_run = first_run
         self.setObjectName("panel")
-        self.setWindowTitle("Pilih pintasan")
+        self.setWindowTitle(tr("Pilih pintasan"))
         self.setWindowIcon(make_icon())
         self.resize(440, 640)
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 18)
         root.setSpacing(10)
 
-        title = QLabel("Selamat datang! Pilih pintasan Anda" if first_run else "Pintasan di island")
+        title = QLabel(tr("Selamat datang! Pilih pintasan Anda") if first_run else tr("Pintasan di island"))
         title.setObjectName("title")
-        root.addWidget(title)
-        root.addWidget(self._dim("Centang aplikasi yang ingin muncul di island. Seret untuk mengubah urutan. "
-                                 "Bisa diubah kapan saja lewat tombol + di island atau di Pengaturan."))
+        title.setWordWrap(True)
+        head = QHBoxLayout()
+        head.addWidget(title, 1)
+        lang = QPushButton(language_switch_label())
+        lang.clicked.connect(self.language_requested.emit)
+        head.addWidget(lang, 0, Qt.AlignTop)
+        root.addLayout(head)
+        root.addWidget(self._dim(tr("Centang aplikasi yang ingin muncul di island. Seret untuk mengubah urutan. "
+                                 "Bisa diubah kapan saja lewat tombol + di island atau di Pengaturan.")))
 
         self.list = QListWidget()
         self.list.setObjectName("picker")
@@ -2528,35 +2707,35 @@ class LauncherPicker(QWidget):
         root.addWidget(self.count)
 
         # --- tambah aplikasi web ---
-        sec = QLabel("TAMBAH APLIKASI WEB")
+        sec = QLabel(tr("TAMBAH APLIKASI WEB"))
         sec.setObjectName("section")
         root.addWidget(sec)
         form = QHBoxLayout()
         self.in_name = QLineEdit()
-        self.in_name.setPlaceholderText("Nama")
+        self.in_name.setPlaceholderText(tr("Nama"))
         self.in_name.setMaxLength(24)
         self.in_url = QLineEdit()
-        self.in_url.setPlaceholderText("Alamat web, mis. notion.so")
+        self.in_url.setPlaceholderText(tr("Alamat web, mis. notion.so"))
         self.in_url.returnPressed.connect(self._add_custom)
-        add = QPushButton("Tambah")
+        add = QPushButton(tr("Tambah"))
         add.clicked.connect(self._add_custom)
         form.addWidget(self.in_name, 2)
         form.addWidget(self.in_url, 3)
         form.addWidget(add)
         root.addLayout(form)
-        self.msg = self._dim("Dibuka di browser Anda. Hanya alamat http/https.")
+        self.msg = self._dim(tr("Dibuka di browser Anda. Hanya alamat http/https."))
         root.addWidget(self.msg)
 
         bottom = QHBoxLayout()
-        self.btn_remove = QPushButton("Hapus aplikasi web")
+        self.btn_remove = QPushButton(tr("Hapus aplikasi web"))
         self.btn_remove.setObjectName("danger")
         self.btn_remove.clicked.connect(self._remove_custom)
         bottom.addWidget(self.btn_remove)
-        reset = QPushButton("Pakai default")
+        reset = QPushButton(tr("Pakai default"))
         reset.clicked.connect(self._reset)
         bottom.addWidget(reset)
         bottom.addStretch(1)
-        save = QPushButton("Simpan")
+        save = QPushButton(tr("Simpan"))
         save.setObjectName("primary")
         save.setDefault(True)
         save.clicked.connect(self._save)
@@ -2591,8 +2770,8 @@ class LauncherPicker(QWidget):
         self.list.clear()
         for k in order:
             item = pool[k]
-            extra = "   ·  web Anda" if k.startswith("web:") else ""
-            it = QListWidgetItem(QIcon(launcher_pixmap(item)), item[1] + extra)
+            extra = tr("   ·  web Anda") if k.startswith("web:") else ""
+            it = QListWidgetItem(QIcon(launcher_pixmap(item)), tr(item[1]) + extra)
             it.setData(Qt.UserRole, k)
             it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable | Qt.ItemIsDragEnabled)
             it.setCheckState(Qt.Checked if k in chosen else Qt.Unchecked)
@@ -2613,8 +2792,8 @@ class LauncherPicker(QWidget):
     def _update_count(self, *_):
         n = len(self._keys())
         over = n > MAX_LAUNCHERS
-        self.count.setText(f"{n} dipilih" + (f" — maksimal {MAX_LAUNCHERS}, sisanya tidak ditampilkan" if over else
-                                              f" (maksimal {MAX_LAUNCHERS})"))
+        self.count.setText(tr("{n} dipilih").format(n=n) + (
+            tr(" — maksimal {m}, sisanya tidak ditampilkan") if over else tr(" (maksimal {m})")).format(m=MAX_LAUNCHERS))
 
     def _update_remove(self):
         it = self.list.currentItem()
@@ -2625,21 +2804,21 @@ class LauncherPicker(QWidget):
         url = clean_web_url(self.in_url.text())
         name = self.in_name.text().strip()
         if not url:
-            self.msg.setText("⚠ Alamat tidak valid. Contoh: notion.so atau https://app.example.com")
+            self.msg.setText(tr("⚠ Alamat tidak valid. Contoh: notion.so atau https://app.example.com"))
             return
         if not name:
             import urllib.parse
-            host = urllib.parse.urlsplit(url).hostname or "Web"
+            host = urllib.parse.urlsplit(url).hostname or tr("Web")
             name = host.removeprefix("www.").split(".")[0].capitalize()
         if any(c["url"] == url for c in self.custom):
-            self.msg.setText("Alamat itu sudah ada di daftar.")
+            self.msg.setText(tr("Alamat itu sudah ada di daftar."))
             return
         key = "web:" + os.urandom(4).hex()
         entry = {"key": key, "label": name[:24], "url": url}
         self.custom.append(entry)
         # sisipkan tepat setelah pintasan tercentang terakhir, langsung tercentang
         pos = len(self._keys())
-        it = QListWidgetItem(QIcon(launcher_pixmap(custom_launcher(entry))), entry["label"] + "   ·  web Anda")
+        it = QListWidgetItem(QIcon(launcher_pixmap(custom_launcher(entry))), entry["label"] + tr("   ·  web Anda"))
         it.setData(Qt.UserRole, key)
         it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable | Qt.ItemIsDragEnabled)
         it.setCheckState(Qt.Checked)
@@ -2650,7 +2829,7 @@ class LauncherPicker(QWidget):
         self._update_count()
         self.in_name.clear()
         self.in_url.clear()
-        self.msg.setText(f"✓ {entry['label']} ditambahkan. Klik Simpan untuk menerapkan.")
+        self.msg.setText(tr("✓ {name} ditambahkan. Klik Simpan untuk menerapkan.").format(name=entry["label"]))
 
     def _remove_custom(self):
         it = self.list.currentItem()
@@ -2748,7 +2927,7 @@ class AppRow(QFrame):
             b.clicked.connect(lambda _=False, a=action: self._act(a))
             lay.addWidget(b)
             self.btns[action] = b
-        self.allow = ToggleSwitch("Izinkan")
+        self.allow = ToggleSwitch(tr("Izinkan"))
         self.allow.setChecked(panel.settings.is_allowed(session["app_id"]))
         self.allow.toggled.connect(self._on_allow)
         lay.addWidget(self.allow)
@@ -2776,13 +2955,14 @@ class AppRow(QFrame):
         if s["kind"] in MEETING_KINDS:
             def st(v, on, off):
                 return "?" if v is None else (on if v else off)
-            text = (f"Mic {st(s.get('mic'), 'nyala', 'mati')} · Kamera {st(s.get('cam'), 'nyala', 'mati')}"
-                    f" · Share {st(s.get('sharing'), 'aktif', 'tidak')} · {s['title']}")
+            on_, off_ = tr("nyala"), tr("mati")
+            text = (f"Mic {st(s.get('mic'), on_, off_)} · {tr('Kamera')} {st(s.get('cam'), on_, off_)}"
+                    f" · Share {st(s.get('sharing'), tr('aktif'), tr('tidak'))} · {s['title']}")
         elif s["kind"] == "audio":
-            text = "Sedang memutar suara"
+            text = tr("Sedang memutar suara")
         else:
-            text = (s["title"] or "(tanpa judul)") + (f" — {s['artist']}" if s["artist"] else "")
-            text = ("▶ diputar · " if s["playing"] else "⏸ dijeda · ") + text
+            text = (s["title"] or tr("(tanpa judul)")) + (f" — {s['artist']}" if s["artist"] else "")
+            text = (tr("▶ diputar · ") if s["playing"] else tr("⏸ dijeda · ")) + text
         self.track.setText(fm.elidedText(text, Qt.ElideRight, 230))
         for name, b in self.btns.items():
             enabled = allowed
@@ -2808,7 +2988,7 @@ class ControlPanel(QWidget):
         super().__init__()
         self.settings, self.hub, self.island, self.audio = settings, hub, island, audio
         self.setObjectName("panel")
-        self.setWindowTitle("Pengaturan")
+        self.setWindowTitle(tr("Pengaturan"))
         self.setWindowIcon(make_icon())
         self.resize(580, 800)
         self.rows = {}
@@ -2826,55 +3006,62 @@ class ControlPanel(QWidget):
         root.setContentsMargins(22, 20, 22, 12)
         root.setSpacing(8)
 
-        title = QLabel("Dynamic Island")
+        title = QLabel(tr("Dynamic Island"))
         title.setObjectName("title")
-        root.addWidget(title)
+        head = QHBoxLayout()
+        head.addWidget(title)
+        head.addStretch(1)
+        self.btn_lang = QPushButton(language_switch_label())
+        self.btn_lang.setObjectName("lang")
+        self.btn_lang.clicked.connect(island.toggle_language)
+        head.addWidget(self.btn_lang)
+        root.addLayout(head)
 
         secure = QFrame()
         secure.setObjectName("secure")
         sl = QVBoxLayout(secure)
         sl.setContentsMargins(14, 12, 14, 12)
-        sl.addWidget(QLabel("🔒 <b>Mode offline aktif</b>"))
-        desc = self._dim("Aplikasi berjalan 100% lokal. Tidak ada koneksi internet; setiap upaya koneksi keluar "
-                         "dari aplikasi ini otomatis diblokir. Kontrol hanya dikirim ke aplikasi/tab yang Anda izinkan.")
+        sl.addWidget(QLabel(tr("🔒 <b>Mode offline aktif</b>")))
+        desc = self._dim(tr("Aplikasi berjalan 100% lokal. Tidak ada koneksi internet; setiap upaya koneksi keluar "
+                         "dari aplikasi ini otomatis diblokir. Kontrol hanya dikirim ke aplikasi/tab yang Anda izinkan."))
         sl.addWidget(desc)
         self.guard_label = self._dim("")
         sl.addWidget(self.guard_label)
         root.addWidget(secure)
 
         # --- tampilan & perilaku ---
-        root.addWidget(self._section("TAMPILAN & PERILAKU"))
+        root.addWidget(self._section(tr("TAMPILAN & PERILAKU")))
         card, cl = self._card()
-        self.cb_autostart = ToggleSwitch("Jalan otomatis saat Windows dinyalakan")
+        self.cb_autostart = ToggleSwitch(tr("Jalan otomatis saat Windows dinyalakan"))
         self.cb_autostart.setChecked(is_autostart_enabled())
         self.cb_autostart.toggled.connect(self._on_autostart)
         cl.addWidget(self.cb_autostart)
         self.autostart_note = self._dim("")
         cl.addWidget(self.autostart_note)
-        self.cb_light = ToggleSwitch("Tema cerah (putih)")
+        self.cb_light = ToggleSwitch(tr("Tema cerah (putih)"))
         self.cb_light.setChecked(settings.get("theme") == "light")
         self.cb_light.toggled.connect(lambda v: self._set_theme("light" if v else "dark"))
         cl.addWidget(self.cb_light)
-        self.cb_quiet = ToggleSwitch("Matikan notifikasi (island hanya untuk play/pause, sembunyikan & tutup)")
+        self.cb_quiet = ToggleSwitch(tr("Matikan notifikasi (island hanya untuk play/pause, sembunyikan & tutup)"))
         self.cb_quiet.setChecked(bool(settings.get("quiet_mode")))
         self.cb_quiet.toggled.connect(island.set_quiet)
         island.quiet_changed.connect(self._sync_quiet)
         cl.addWidget(self.cb_quiet)
-        for key, label in (("hover_expand", "Membesar otomatis saat kursor di atas island"),
-                           ("dim_when_inactive", "Transparan 50% saat aplikasi lain aktif"),
-                           ("preview", "Pratinjau jendela aplikasi (mis. Meet, gambar) saat island terbuka"),
-                           ("show_stats", "Tampilkan CPU / RAM"),
-                           ("notify_media", "Notifikasi saat lagu berganti"),
-                           ("notify_battery", "Notifikasi charger dan baterai lemah")):
+        for key, label in (("hover_expand", tr("Membesar otomatis saat kursor di atas island")),
+                           ("dim_when_inactive", tr("Transparan 50% saat aplikasi lain aktif")),
+                           ("preview", tr("Pratinjau jendela aplikasi (mis. Meet, gambar) saat island terbuka")),
+                           ("show_stats", tr("Tampilkan CPU / RAM")),
+                           ("notify_media", tr("Notifikasi saat lagu berganti")),
+                           ("notify_battery", tr("Notifikasi charger dan baterai lemah"))):
             cl.addWidget(self._toggle(key, label))
-        pick_btn = QPushButton("Atur pintasan aplikasi…")
+        pick_btn = QPushButton(tr("Atur pintasan aplikasi…"))
         pick_btn.clicked.connect(self.open_launchers.emit)
         prow = QHBoxLayout()
         prow.addWidget(pick_btn)
-        prow.addWidget(self._dim("Pilih aplikasi di island & tambah aplikasi web sendiri"), 1)
+        prow.addWidget(self._dim(tr("Pilih aplikasi di island & tambah aplikasi web sendiri")), 1)
         cl.addLayout(prow)
         row = QHBoxLayout()
-        center_btn = QPushButton("Kembalikan island ke tengah atas")
+        center_btn = QPushButton(tr("Kembalikan island ke tengah atas"))
         center_btn.clicked.connect(island.reset_position)
         row.addWidget(center_btn)
         self.btn_shortcut = QPushButton()
@@ -2882,34 +3069,34 @@ class ControlPanel(QWidget):
         row.addWidget(self.btn_shortcut)
         row.addStretch(1)
         cl.addLayout(row)
-        cl.addWidget(self._dim("Geser island dengan drag untuk memindahkan. Ctrl+Alt+Home atau klik dua kali island = kembali ke tengah atas. Ctrl+Alt+I = tampilkan/sembunyikan."))
+        cl.addWidget(self._dim(tr("Geser island dengan drag untuk memindahkan. Ctrl+Alt+Home atau klik dua kali island = kembali ke tengah atas. Ctrl+Alt+I = tampilkan/sembunyikan.")))
         root.addWidget(card)
 
         # --- approval ---
-        root.addWidget(self._section("PERSETUJUAN (APPROVAL)"))
+        root.addWidget(self._section(tr("PERSETUJUAN (APPROVAL)")))
         card, cl = self._card()
-        cl.addWidget(self._toggle("dialogs", "Dialog konfirmasi aplikasi lain (mis. 'Simpan? Ya/Tidak')",
+        cl.addWidget(self._toggle("dialogs", tr("Dialog konfirmasi aplikasi lain (mis. 'Simpan? Ya/Tidak')"),
                                   lambda v: setattr(self.hub.system, "dialogs_enabled", v and not island.quiet)))
         trow = QHBoxLayout()
-        trow.addWidget(QLabel("Notifikasi Windows:"))
+        trow.addWidget(QLabel(tr("Notifikasi Windows:")))
         self.toast_combo = QComboBox()
-        for value, label in (("approval", "Hanya yang butuh persetujuan"), ("all", "Semua aplikasi"),
-                             ("off", "Mati")):
+        for value, label in (("approval", tr("Hanya yang butuh persetujuan")), ("all", tr("Semua aplikasi")),
+                             ("off", tr("Mati"))):
             self.toast_combo.addItem(label, value)
         self.toast_combo.setCurrentIndex(max(0, self.toast_combo.findData(settings.get("toast_mode"))))
         self.toast_combo.currentIndexChanged.connect(self._on_toast_mode)
         trow.addWidget(self.toast_combo)
         trow.addStretch(1)
         cl.addLayout(trow)
-        cl.addWidget(self._dim("Notifikasi Windows (Claude, Grok, Teams, dll.) bisa dibaca dan ditampilkan, "
+        cl.addWidget(self._dim(tr("Notifikasi Windows (Claude, Grok, Teams, dll.) bisa dibaca dan ditampilkan, "
                                "tapi tombol di dalam notifikasi tidak bisa ditekan dari luar — island "
-                               "menyediakan 'Buka aplikasi' dan 'Tutup notifikasi'." if TOAST_API else
-                               "Paket notifikasi Windows belum terpasang (jalankan install.bat)."))
+                               "menyediakan 'Buka aplikasi' dan 'Tutup notifikasi'.") if TOAST_API else
+                               tr("Paket notifikasi Windows belum terpasang (jalankan install.bat).")))
         self.claude_status = QLabel()
         cl.addWidget(self.claude_status)
-        self.claude_desc = self._dim("Claude Code: izinkan/tolak permintaan izin langsung dari island. Jika island "
+        self.claude_desc = self._dim(tr("Claude Code: izinkan/tolak permintaan izin langsung dari island. Jika island "
                                      "mati, tidak dijawab 110 detik, atau dipilih 'Tanya di aplikasi', dialog normal "
-                                     "Claude Code tetap muncul. Tidak pernah mengizinkan otomatis.")
+                                     "Claude Code tetap muncul. Tidak pernah mengizinkan otomatis."))
         cl.addWidget(self.claude_desc)
         crow = QHBoxLayout()
         self.btn_claude = QPushButton()
@@ -2920,34 +3107,43 @@ class ControlPanel(QWidget):
         root.addWidget(card)
 
         # --- browser ---
-        root.addWidget(self._section("TAB CHROME / EDGE (YOUTUBE, YT MUSIC, MEET, TEAMS, ZOOM)"))
+        root.addWidget(self._section(tr("TAB CHROME / EDGE (YOUTUBE, YT MUSIC, MEET, TEAMS, ZOOM)")))
         card, cl = self._card()
         self.browser_status = QLabel()
         cl.addWidget(self.browser_status)
         steps = self._dim(
-            "1. Klik <b>Pasang integrasi</b>. 2. Buka <b>chrome://extensions</b> (atau edge://extensions), "
+            tr("1. Klik <b>Pasang integrasi</b>. 2. Buka <b>chrome://extensions</b> (atau edge://extensions), "
             "aktifkan <b>Developer mode</b>. 3. <b>Load unpacked</b> → pilih folder <b>chrome_extension</b> "
             "(jika sudah pernah: klik ikon ↻ reload pada ekstensi). 4. Muat ulang tab yang sudah terbuka.<br>"
             "Share screen: berhenti share bisa langsung; mulai share akan membawa tab ke depan karena "
-            "browser mewajibkan Anda sendiri memilih layar.")
+            "browser mewajibkan Anda sendiri memilih layar."))
         cl.addWidget(steps)
         brow = QHBoxLayout()
         self.btn_integration = QPushButton()
         self.btn_integration.clicked.connect(self._toggle_integration)
         brow.addWidget(self.btn_integration)
-        open_btn = QPushButton("Buka folder ekstensi")
+        open_btn = QPushButton(tr("Buka folder ekstensi"))
         open_btn.clicked.connect(lambda: os.startfile(str(EXTENSION_DIR)))
         brow.addWidget(open_btn)
         brow.addStretch(1)
         cl.addLayout(brow)
-        cl.addWidget(self._toggle("desktop_meetings", "Kontrol aplikasi Teams & Zoom desktop (mic, kamera, share)",
+        cl.addWidget(self._toggle("desktop_meetings", tr("Kontrol aplikasi Teams & Zoom desktop (mic, kamera, share)"),
                                   lambda v: setattr(self.hub.system, "meetings_enabled", v and not island.quiet)))
+        cl.addWidget(self._toggle("meeting_prompt", tr("Tawarkan mode rapat saat rapat dimulai "
+                                                    "(island hanya berisi kontrol rapat)")))
+        meet_row = QHBoxLayout()
+        self.btn_meeting = QPushButton()
+        self.btn_meeting.clicked.connect(lambda: (island.set_meeting_mode(not island.meeting_mode),
+                                                  self._update_status()))
+        meet_row.addWidget(self.btn_meeting)
+        meet_row.addStretch(1)
+        cl.addLayout(meet_row)
         root.addWidget(card)
 
         # --- daftar ---
-        root.addWidget(self._section("APLIKASI & TAB YANG BISA DIKONTROL"))
-        self.empty = self._dim("Belum ada yang terdeteksi. Putar lagu/video, buka rapat, atau jalankan aplikasi "
-                               "yang mengeluarkan suara.")
+        root.addWidget(self._section(tr("APLIKASI & TAB YANG BISA DIKONTROL")))
+        self.empty = self._dim(tr("Belum ada yang terdeteksi. Putar lagu/video, buka rapat, atau jalankan aplikasi "
+                               "yang mengeluarkan suara."))
         root.addWidget(self.empty)
         self.rows_layout = QVBoxLayout()
         self.rows_layout.setSpacing(8)
@@ -2962,16 +3158,19 @@ class ControlPanel(QWidget):
         self.btn_toggle = QPushButton()
         self.btn_toggle.clicked.connect(island.toggle_visible)
         bottom.addWidget(self.btn_toggle)
-        quit_btn = QPushButton("Keluar")
+        quit_btn = QPushButton(tr("Keluar"))
         quit_btn.setObjectName("danger")
         quit_btn.clicked.connect(quit_app)
         bottom.addWidget(quit_btn)
         outer.addLayout(bottom)
 
-        island.visibility_changed.connect(lambda v: self._update_status())
+        island.visibility_changed.connect(self._on_island_visibility)  # metode, bukan lambda: aman saat panel dibuat ulang
         hub.sessions_changed.connect(self.on_sessions)
         self.status_timer = QTimer(self, interval=1500, timeout=self._update_status)
         self.apply_theme(settings.get("theme"))
+        self._update_status()
+
+    def _on_island_visibility(self, _visible):
         self._update_status()
 
     # ---- helper widget ----
@@ -3030,9 +3229,9 @@ class ControlPanel(QWidget):
         self.hub.media.toast_enabled = mode != "off"
 
     def _update_status(self):
-        txt = f"Upaya koneksi keluar yang diblokir: {NetGuard.blocked}"
+        txt = tr("Upaya koneksi keluar yang diblokir: {n}").format(n=NetGuard.blocked)
         if NetGuard.last:
-            txt += f"  (terakhir: {NetGuard.last})"
+            txt += tr("  (terakhir: {x})").format(x=NetGuard.last)
         self.guard_label.setText(txt)
         on = is_autostart_enabled()
         if self.cb_autostart.isChecked() != on:
@@ -3040,26 +3239,27 @@ class ControlPanel(QWidget):
             self.cb_autostart.setChecked(on)
             self.cb_autostart.blockSignals(False)
         self.autostart_note.setVisible(on and not autostart_points_here())
-        self.autostart_note.setText("⚠ Autostart masih mengarah ke lokasi lama. Matikan lalu nyalakan lagi.")
+        self.autostart_note.setText(tr("⚠ Autostart masih mengarah ke lokasi lama. Matikan lalu nyalakan lagi."))
         installed = is_browser_integration_installed()
-        self.btn_integration.setText("Hapus integrasi" if installed else "Pasang integrasi")
+        self.btn_integration.setText(tr("Hapus integrasi") if installed else tr("Pasang integrasi"))
         if self.hub.pipe.browser_connected:
             n = sum(1 for s in self.hub.sessions if s["source"] == "browser")
-            self.browser_status.setText(f"🟢 Ekstensi terhubung — {n} tab terdeteksi")
+            self.browser_status.setText(tr("🟢 Ekstensi terhubung — {n} tab terdeteksi").format(n=n))
         elif installed:
-            self.browser_status.setText("🟡 Integrasi terpasang, menunggu ekstensi dimuat di browser")
+            self.browser_status.setText(tr("🟡 Integrasi terpasang, menunggu ekstensi dimuat di browser"))
         else:
-            self.browser_status.setText("⚪ Belum dipasang")
+            self.browser_status.setText(tr("⚪ Belum dipasang"))
         hook = is_claude_hook_installed()
         # fitur opsional: hanya tampil jika claude_approval_hook.py ada (atau sudah terpasang, agar bisa dilepas)
         available = (APP_DIR / HOOK_MARK).exists() or hook
         for w in (self.claude_status, self.claude_desc, self.btn_claude):
             w.setVisible(available)
-        self.claude_status.setText("🟢 Approval Claude Code terpasang" if hook else "⚪ Approval Claude Code belum dipasang")
-        self.btn_claude.setText("Hapus dari Claude Code" if hook else "Pasang ke Claude Code")
-        self.btn_toggle.setText("Sembunyikan island" if self.island.isVisible() else "Tampilkan island")
-        self.btn_shortcut.setText("Hapus shortcut Desktop & Start" if shortcuts_installed()
-                                  else "Buat shortcut di Desktop & Start Menu")
+        self.claude_status.setText(tr("🟢 Approval Claude Code terpasang") if hook else tr("⚪ Approval Claude Code belum dipasang"))
+        self.btn_claude.setText(tr("Hapus dari Claude Code") if hook else tr("Pasang ke Claude Code"))
+        self.btn_toggle.setText(tr("Sembunyikan island") if self.island.isVisible() else tr("Tampilkan island"))
+        self.btn_meeting.setText(tr("Keluar dari mode rapat") if self.island.meeting_mode else tr("Masuk mode rapat sekarang"))
+        self.btn_shortcut.setText((tr("Hapus shortcut Desktop & Start") if shortcuts_installed()
+                                   else tr("Buat shortcut di Desktop & Start Menu")).replace("&", "&&"))  # & = tanda pintasan Qt
 
     def _sync_quiet(self, on):
         if self.cb_quiet.isChecked() != on:
@@ -3074,7 +3274,7 @@ class ControlPanel(QWidget):
             else:
                 install_shortcuts()
         except Exception as e:
-            QMessageBox.warning(self, "Shortcut", f"Gagal membuat shortcut:\n{e}")
+            QMessageBox.warning(self, tr("Shortcut"), tr("Gagal membuat shortcut:") + f"\n{e}")
         self._update_status()
 
     def _toggle_claude_hook(self):
@@ -3083,14 +3283,15 @@ class ControlPanel(QWidget):
                 uninstall_claude_hook()
             else:
                 if QMessageBox.question(
-                        self, "Approval Claude Code",
-                        f"Menambahkan hook 'PermissionRequest' ke:\n{CLAUDE_SETTINGS}\n\n"
-                        "Cadangan file lama disimpan di sebelahnya (.bak-dynamicisland). Lanjutkan?"
+                        self, tr("Approval Claude Code"),
+                        tr("Menambahkan hook 'PermissionRequest' ke:\n{path}\n\n"
+                           "Cadangan file lama disimpan di sebelahnya (.bak-dynamicisland). Lanjutkan?"
+                           ).format(path=CLAUDE_SETTINGS)
                 ) != QMessageBox.Yes:
                     return
                 install_claude_hook()
         except Exception as e:
-            QMessageBox.warning(self, "Approval Claude Code", f"Gagal (file tidak diubah):\n{e}")
+            QMessageBox.warning(self, tr("Approval Claude Code"), tr("Gagal (file tidak diubah):") + f"\n{e}")
         self._update_status()
 
     def _toggle_integration(self):
@@ -3100,14 +3301,14 @@ class ControlPanel(QWidget):
             else:
                 install_browser_integration()
         except OSError as e:
-            QMessageBox.warning(self, "Integrasi browser", f"Gagal:\n{e}")
+            QMessageBox.warning(self, tr("Integrasi browser"), tr("Gagal:") + f"\n{e}")
         self._update_status()
 
     def _on_autostart(self, enabled):
         try:
             set_autostart(enabled)
         except OSError as e:
-            QMessageBox.warning(self, "Autostart", f"Gagal mengubah autostart:\n{e}")
+            QMessageBox.warning(self, tr("Autostart"), tr("Gagal mengubah autostart:") + f"\n{e}")
         self._update_status()
 
     def sync_allow(self):
@@ -3152,6 +3353,42 @@ class ControlPanel(QWidget):
         e.ignore()
         self.status_timer.stop()
         self.hide()  # tutup jendela = sembunyikan, aplikasi tetap jalan di tray
+
+
+class AppWindows:
+    """Pengaturan + jendela pintasan. Dibuat ulang saat bahasa diganti agar semua teksnya ikut berganti."""
+
+    def __init__(self, settings, hub, island, audio, first_run=False):
+        self.settings, self.hub, self.island, self.audio = settings, hub, island, audio
+        self._build(first_run)
+        island.open_settings.connect(lambda: self.panel.show_panel())
+        island.open_launchers.connect(lambda: self.picker.show_picker())
+        island.language_changed.connect(lambda _code: self.rebuild())
+
+    def _build(self, first_run):
+        self.panel = ControlPanel(self.settings, self.hub, self.island, self.audio)
+        self.picker = LauncherPicker(self.settings, first_run=first_run)
+        self.picker.saved.connect(self.island.reload_launchers)
+        self.picker.language_requested.connect(self.island.toggle_language)
+        self.panel.open_launchers.connect(self.picker.show_picker)
+        self.panel.theme_changed.connect(self.picker.apply_theme)
+
+    def rebuild(self):
+        old_panel, old_picker = self.panel, self.picker
+        panel_open, picker_open = old_panel.isVisible(), old_picker.isVisible()
+        self._build(old_picker.first_run and picker_open)
+        if panel_open:
+            self.panel.show_panel()
+            self.panel.setGeometry(old_panel.geometry())
+        if picker_open:  # pilihan yang belum disimpan tetap terbawa
+            self.picker.show_picker()
+            self.picker.custom = old_picker.custom
+            self.picker._fill(old_picker._keys())
+            self.picker.setGeometry(old_picker.geometry())
+        for w in (old_panel, old_picker):
+            old_panel.status_timer.stop()
+            w.hide()
+            w.deleteLater()
 
 
 # =====================================================================
@@ -3341,9 +3578,13 @@ def main():
         return 0
 
     bridge_key()
+    if not os.environ.get("DYNAMIC_ISLAND_PIPE_SUFFIX"):  # instance uji tidak menyentuh registry
+        repair_browser_integration()
     settings = Settings()
     if settings.first_run:
         # simpan default sekarang; kalau jendela pilihan ditutup tanpa Simpan, default tetap dipakai
+        settings.data["language"] = system_language()  # instalasi baru: ikut bahasa Windows
+        set_language(settings.data["language"])
         settings.set("launchers", list(DEFAULT_LAUNCHERS))
     audio = winsys.AudioWorker()
     hub = SessionHub(audio)
@@ -3353,38 +3594,42 @@ def main():
     if settings.get("quiet_mode"):
         hub.system.dialogs_enabled = hub.system.meetings_enabled = hub.media.toast_enabled = False
     island = DynamicIsland(settings, hub, audio)
-    panel = ControlPanel(settings, hub, island, audio)
-    island.open_settings.connect(panel.show_panel)
-    picker = LauncherPicker(settings, first_run=settings.first_run)
-    picker.saved.connect(island.reload_launchers)
-    island.open_launchers.connect(picker.show_picker)
-    panel.open_launchers.connect(picker.show_picker)
-    panel.theme_changed.connect(picker.apply_theme)
+    windows = AppWindows(settings, hub, island, audio, first_run=settings.first_run)
 
     tray = QSystemTrayIcon(make_icon(), app)
-    tray.setToolTip("Dynamic Island (offline) — Ctrl+Alt+I")
     menu = QMenu()
-    act_vis = QAction("Sembunyikan island", menu, triggered=island.toggle_visible)
-    menu.addAction(act_vis)
-    menu.addAction(QAction("Pengaturan…", menu, triggered=panel.show_panel))
-    menu.addAction(QAction("Kembalikan ke tengah atas", menu, triggered=island.reset_position))
-    menu.addSeparator()
-    menu.addAction(QAction("Keluar", menu, triggered=quit_app))
+    act_vis = QAction(menu, triggered=island.toggle_visible)
+    act_settings = QAction(menu, triggered=lambda: windows.panel.show_panel())
+    act_center = QAction(menu, triggered=island.reset_position)
+    act_lang = QAction(menu, triggered=island.toggle_language)
+    act_quit = QAction(menu, triggered=quit_app)
+    for a in (act_vis, act_settings, act_center, act_lang, None, act_quit):
+        menu.addAction(a) if a else menu.addSeparator()
     tray.setContextMenu(menu)
+
+    def tray_texts(*_):
+        tray.setToolTip(tr("Dynamic Island (offline) — Ctrl+Alt+I"))
+        act_vis.setText(tr("Sembunyikan island") if island.isVisible() else tr("Tampilkan island"))
+        act_settings.setText(tr("Pengaturan…"))
+        act_center.setText(tr("Kembalikan ke tengah atas"))
+        act_lang.setText(language_switch_label())
+        act_quit.setText(tr("Keluar"))
+    tray_texts()
+    island.language_changed.connect(tray_texts)
 
     def on_tray(reason):
         if reason == QSystemTrayIcon.Trigger:
             if not island.isVisible():
                 island.toggle_visible()
             else:
-                panel.show_panel()
+                windows.panel.show_panel()
     tray.activated.connect(on_tray)
 
     def on_visibility(visible):
-        act_vis.setText("Sembunyikan island" if visible else "Tampilkan island")
+        tray_texts()
         if not visible:
-            tray.showMessage("Dynamic Island disembunyikan",
-                             "Klik ikon ini atau tekan Ctrl+Alt+I untuk menampilkan lagi.",
+            tray.showMessage(tr("Dynamic Island disembunyikan"),
+                             tr("Klik ikon ini atau tekan Ctrl+Alt+I untuk menampilkan lagi."),
                              QSystemTrayIcon.Information, 3000)
     island.visibility_changed.connect(on_visibility)
     tray.show()
@@ -3392,7 +3637,7 @@ def main():
     def bring_up():
         if not island.isVisible():
             island.toggle_visible()
-        panel.show_panel()
+        windows.panel.show_panel()
 
     def recenter():
         if not island.isVisible():
@@ -3409,9 +3654,9 @@ def main():
     hub.start()
     if settings.first_run:
         # pertama kali dibuka setelah instalasi: pilih pintasan dulu
-        QTimer.singleShot(600, picker.show_picker)
+        QTimer.singleShot(600, lambda: windows.picker.show_picker())
     elif "--startup" not in sys.argv:
-        panel.show_panel()
+        windows.panel.show_panel()
 
     rc = app.exec()
     winsys.unregister_hotkey(HOTKEY_ID)
