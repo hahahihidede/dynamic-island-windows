@@ -52,7 +52,14 @@ EN = {
     "Mode ini mati sendiri setelah rapat selesai.":
         "Mic, camera and share controls appear here as soon as the meeting starts. "
         "This mode turns itself off after the meeting ends.",
-    "Mati sendiri setelah rapat selesai.": "Turns off by itself after the meeting ends.",
+    "Kunci layar / matikan komputer": "Lock screen / shut down",
+    "Kunci atau matikan komputer?": "Lock or shut down the computer?",
+    "Simpan pekerjaan Anda dulu sebelum mematikan komputer.": "Save your work before shutting down the computer.",
+    "Kunci layar": "Lock screen",
+    "Matikan": "Shut down",
+    "Batal": "Cancel",
+    "Matikan komputer…": "Shut down computer…",
+    "Mati sendiri setelah rapat selesai.":"Turns off by itself after the meeting ends.",
     "Dalam rapat": "In a meeting",
     "Mikrofon": "Microphone",
     "Kamera": "Camera",

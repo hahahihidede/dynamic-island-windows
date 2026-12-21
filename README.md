@@ -78,7 +78,7 @@ Island berada di tengah atas layar. Tidak ada yang diputar → menampilkan jam &
 | **Klik dua kali** island yang sudah digeser | Kembali ke tengah atas |
 | **Panah ‹ ›** atau **scroll** di area kontrol | Pindah antar aplikasi (musik, rapat, kamera, …) |
 | **Klik / geser bar merah** | Lompat ke posisi video/lagu · scroll di bar = ±5 detik |
-| **Klik kanan** island | Menu: pengaturan, daftar aplikasi, kembalikan ke tengah, mode rapat, notifikasi, ganti bahasa, sembunyikan, keluar |
+| **Klik kanan** island | Menu: pengaturan, daftar aplikasi, kembalikan ke tengah, mode rapat, notifikasi, ganti bahasa, kunci layar, matikan komputer, sembunyikan, keluar |
 
 | Shortcut | Fungsi |
 |---|---|
@@ -87,7 +87,7 @@ Island berada di tengah atas layar. Tidak ada yang diputar → menampilkan jam &
 
 ### Baris bawah panel
 
-`🔋 baterai · jam · CPU · RAM` lalu tombol: **☰** aplikasi yang berjalan · **⚙** pengaturan · **👥** mode rapat · **🔔** notifikasi nyala/mati · **👁** sembunyikan · **✕** keluar.
+`🔋 baterai · jam · CPU · RAM` lalu tombol: **☰** aplikasi yang berjalan · **⚙** pengaturan · **👥** mode rapat · **🔔** notifikasi nyala/mati · **👁** sembunyikan · **✕** keluar. Paling kiri ada **⏻** untuk **kunci layar atau matikan komputer** (selalu dikonfirmasi dulu).
 
 ### Pintasan aplikasi
 

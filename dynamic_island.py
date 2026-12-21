@@ -83,7 +83,7 @@ G = {  # glyph Segoe Fluent Icons / MDL2
     "apps": "\uE71D", "settings": "\uE713", "hide": "\uED1A", "power": "\uE7E8", "close": "\uE711",
     "back": "\uE72B", "shield": "\uE83D", "bell": "\uEA8F", "quiet": "\uE708", "chat": "\uE8BD",
     "edit": "\uE70F", "stop": "\uE71A", "camera": "\uE722", "record": "\uE7C8", "copy": "\uE8C8", "video": "\uE714",
-    "people": "\uE716",
+    "people": "\uE716", "power": "\uE7E8", "lock": "\uE72E",
 }
 
 KIND_COLOR = {"youtube": QColor(255, 0, 0), "youtube_music": QColor(230, 0, 50),
@@ -144,6 +144,17 @@ DEFAULTS = {
     "custom_launchers": [],      # aplikasi web tambahan: [{"key", "label", "url"}]
     "blocked_apps": [],
 }
+
+
+def lock_workstation():
+    """Kunci layar Windows (sama seperti Win+L)."""
+    ctypes.windll.user32.LockWorkStation()
+
+
+def shutdown_pc():
+    """Matikan komputer lewat shutdown.exe bawaan Windows. Aplikasi yang belum menyimpan tetap bisa menahan."""
+    exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "shutdown.exe"
+    subprocess.Popen([str(exe), "/s", "/t", "0"], creationflags=0x08000000)  # CREATE_NO_WINDOW
 
 
 def language_switch_label():
@@ -1564,9 +1575,20 @@ class DynamicIsland(QWidget):
         elif key == "folder":
             subprocess.Popen(["explorer.exe", "/select,", os.path.normpath(path)])
 
+    def show_power_card(self):
+        """Kartu konfirmasi: kunci layar atau matikan komputer (tidak pernah langsung mati dari satu klik)."""
+        self._hidden_approvals.discard("power")
+        self.add_approval({"id": "power", "source": "power", "app": "Dynamic Island",
+                           "title": "Kunci atau matikan komputer?",
+                           "text": "Simpan pekerjaan Anda dulu sebelum mematikan komputer.",
+                           "buttons": [("lock", "Kunci layar"), ("shutdown", "Matikan"), ("cancel", "Batal")]})
+        if self.approvals and self.approvals[0]["id"] != "power":  # tampilkan di depan
+            self.approvals.sort(key=lambda a: a["id"] != "power")
+        self.set_mode(self.MODE_APPROVAL)
+
     def add_approval(self, item):
-        if (self.quiet and item["source"] != "capture") or \
-                (self.meeting_mode and item["source"] not in ("capture", "meeting")):
+        if (self.quiet and item["source"] not in ("capture", "power")) or \
+                (self.meeting_mode and item["source"] not in ("capture", "meeting", "power")):
             if item["source"] == "pipe":
                 self.hub.pipe.answer(item["id"], "ask")
             return
@@ -1629,7 +1651,8 @@ class DynamicIsland(QWidget):
         old = [a["id"] for a in self.approvals
                if (a["source"] == "toast" and time.time() - a["time"] > 45)
                or (a["source"] == "capture" and time.time() - a["time"] > 25)
-               or (a["source"] == "meeting" and time.time() - a["time"] > 40)]
+               or (a["source"] == "meeting" and time.time() - a["time"] > 40)
+               or (a["source"] == "power" and time.time() - a["time"] > 30)]
         for aid in old:
             self.remove_approval(aid)
 
@@ -1648,6 +1671,14 @@ class DynamicIsland(QWidget):
             self.remove_approval(item["id"])
             if key == "enter":
                 self.set_meeting_mode(True, item["meet_key"])
+            return
+        elif src == "power":
+            self.remove_approval(item["id"])
+            if key == "lock":
+                self.collapse()
+                lock_workstation()
+            elif key == "shutdown":
+                shutdown_pc()
             return
         elif src == "toast":
             if key == "open":
@@ -1823,6 +1854,9 @@ class DynamicIsland(QWidget):
                        lambda: self.set_quiet(not self.quiet))
         menu.addAction(language_switch_label(), self.toggle_language)
         menu.addSeparator()
+        menu.addAction(tr("Kunci layar"), lock_workstation)
+        menu.addAction(tr("Matikan komputer…"), self.show_power_card)
+        menu.addSeparator()
         menu.addAction(tr("Sembunyikan (Ctrl+Alt+I)"), self.hide_island)
         menu.addAction(tr("Keluar"), quit_app)
         menu.exec(pos)
@@ -1852,6 +1886,8 @@ class DynamicIsland(QWidget):
             return self.set_quiet(not self.quiet)
         if name == "bar_meeting":
             return self.set_meeting_mode(not self.meeting_mode)
+        if name == "bar_power":
+            return self.show_power_card()
         if name in ("cap_shot", "cap_rec"):  # mode rapat; tidak bergantung pada pintasan yang dipilih
             self.collapse()
             QTimer.singleShot(450, lambda: self.capture.start("shot" if name == "cap_shot" else "rec"))
@@ -2372,6 +2408,7 @@ class DynamicIsland(QWidget):
             if not self.quiet:
                 buttons += [("bar_settings", G["settings"], None, "Pengaturan"), ("bar_apps", G["apps"], None,
                                                                                      "Aplikasi berjalan")]
+        buttons.append(("bar_power", G["power"], None, "Kunci layar / matikan komputer"))  # paling kiri, jauh dari ✕
         x = r.width() - pad - 4
         cursor = self._cursor()
         tip = None
@@ -2565,6 +2602,8 @@ class DynamicIsland(QWidget):
             glyph, color = (G["camera"] if item["kind"] == "shot" else G["video"]), GREEN
         elif src == "meeting":
             glyph, color = G["people"], GREEN
+        elif src == "power":
+            glyph, color = G["power"], ORANGE
         else:
             glyph, color = (G["bell"] if src == "toast" else G["shield"]), ORANGE
         self._text(p, QRectF(pad, 16, 22, 24), glyph, self._icon_font(15), color, Qt.AlignCenter)
@@ -2578,7 +2617,7 @@ class DynamicIsland(QWidget):
             p.setClipPath(clip, Qt.IntersectClip)
             p.drawImage(thumb_r, thumb)
             p.restore()
-            self.buttons["appr:open#thumb"] = tr  # klik thumbnail = buka
+            self.buttons["appr:open#thumb"] = thumb_r  # klik thumbnail = buka
             text_w -= thumb.width() + 12
         head = item["app"] + (f"  ·  1/{len(self.approvals)}" if len(self.approvals) > 1 else "")
         self._text(p, QRectF(pad + 28, 16, r.width() - 2 * pad - 60, 24), head, self._font(12, QFont.DemiBold),
@@ -2599,7 +2638,7 @@ class DynamicIsland(QWidget):
             rect = QRectF(pad + i * (bw + gap), r.height() - 52, bw, 34)
             if key in ("allow", "enter"):
                 bg, fg = GREEN, QColor(255, 255, 255)
-            elif key == "deny":
+            elif key in ("deny", "shutdown"):
                 bg, fg = RED, QColor(255, 255, 255)
             else:
                 bg, fg = self.pal["chip"], self.pal["text"]

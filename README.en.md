@@ -81,7 +81,7 @@ The island sits at the top center of your screen. Nothing playing → it shows t
 | **Double-click** a moved island | Back to top center |
 | **‹ › arrows** or **scroll** over the controls | Switch between apps (music, meetings, camera, …) |
 | **Click / drag the red bar** | Jump to a position in the video/song · scroll on the bar = ±5 seconds |
-| **Right-click** the island | Menu: settings, running apps, move to center, meeting mode, notifications, language, hide, quit |
+| **Right-click** the island | Menu: settings, running apps, move to center, meeting mode, notifications, language, lock screen, shut down, hide, quit |
 
 | Shortcut | Action |
 |---|---|
@@ -90,7 +90,7 @@ The island sits at the top center of your screen. Nothing playing → it shows t
 
 ### Bottom row of the panel
 
-`🔋 battery · clock · CPU · RAM` followed by buttons: **☰** running apps · **⚙** settings · **👥** meeting mode · **🔔** notifications on/off · **👁** hide · **✕** quit.
+`🔋 battery · clock · CPU · RAM` followed by buttons: **☰** running apps · **⚙** settings · **👥** meeting mode · **🔔** notifications on/off · **👁** hide · **✕** quit. On the far left, **⏻** lets you **lock the screen or shut down the computer** (always asks first).
 
 ### App shortcuts
 
