@@ -2390,13 +2390,13 @@ class DynamicIsland(QWidget):
         pad = 20
         y = r.height() - 40
         status = [datetime.now().strftime("%H:%M")]
+        stats = []  # CPU & RAM ditumpuk 2 baris kecil agar selalu muat di samping tombol
         if self.meeting_mode:
             status.append(tr("Mode rapat"))
         elif self.quiet:
             status.append(tr("Notifikasi mati"))
-        else:
-            if psutil is not None and self.settings.get("show_stats"):
-                status += [f"CPU {self.cpu:.0f}%", f"RAM {self.ram:.0f}%"]
+        elif psutil is not None and self.settings.get("show_stats"):
+            stats = [f"CPU {self.cpu:.0f}%", f"RAM {self.ram:.0f}%"]
         # kanan -> kiri. Tombol ✕ (tutup island) sengaja bukan ikon power agar tidak dikira shutdown.
         buttons = [("bar_close", G["close"], RED, "Tutup Dynamic Island"), ("bar_hide", G["hide"], None, "Sembunyikan")]
         if self.meeting_mode:
@@ -2412,8 +2412,9 @@ class DynamicIsland(QWidget):
         x = r.width() - pad - 4
         cursor = self._cursor()
         tip = None
+        step = 30 if len(buttons) <= 5 else 28
         for name, glyph, color, label in buttons:
-            x -= 30
+            x -= step
             rect = QRectF(x, y, 28, 28)
             self._button(p, name, rect, glyph, 13, color=color, offset=False)
             if rect.contains(cursor):
@@ -2422,6 +2423,18 @@ class DynamicIsland(QWidget):
         tx = pad
         if not tip and self.battery is not None:
             tx += self._draw_battery(p, pad, y + 14) + 8
+        if not tip and stats:
+            sf = self._font(9)
+            sw = max(QFontMetrics(sf).horizontalAdvance(s) for s in stats) + 2
+            avail = x - tx - 6
+            tw = QFontMetrics(self._font(11)).horizontalAdvance(status[0])
+            if tw + 8 + sw > avail:
+                status = []  # ruang sempit: jam di island sudah tampil di tempat lain, CPU/RAM diutamakan
+            sx = tx + (tw + 8 if status else 0)
+            for i, s in enumerate(stats):
+                self._text(p, QRectF(sx, y + 1 + i * 13, sw, 13), s, sf, self.pal["dim"])
+            if not status:
+                return
         if not tip:  # buang info paling belakang yang tidak muat, jangan dipotong "RA…"
             fm = QFontMetrics(self._font(11))
             while len(status) > 1 and fm.horizontalAdvance(" · ".join(status)) > x - tx - 6:
