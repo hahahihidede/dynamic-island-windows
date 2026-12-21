@@ -5,8 +5,11 @@
 <p align="center">
   <b>Dynamic Island ala iPhone untuk Windows 10/11</b> — kontrol musik, video, rapat online, screenshot,
   dan approval langsung dari pulau kecil di atas layar.<br>
-  <sub>100% lokal · tidak punya koneksi internet sendiri · ringan (± 0,4% CPU, ± 60 MB RAM)</sub><br>
-  <sub>🌐 Tampilan tersedia dalam <b>Bahasa Indonesia</b> & <b>English</b>. The app UI is available in English too.</sub>
+  <sub>100% lokal · tidak punya koneksi internet sendiri · ringan (± 0,4% CPU, ± 60 MB RAM)</sub>
+</p>
+
+<p align="center">
+  🇮🇩 <b>Bahasa Indonesia</b> · 🇬🇧 <a href="README.en.md"><b>English</b></a>
 </p>
 
 <p align="center">
@@ -151,6 +154,12 @@ Geser island ke posisi lain (drag), atau sembunyikan sementara dengan <kbd>Ctrl<
 <summary><b>Bar posisi tidak muncul</b></summary>
 
 Bar hanya muncul jika aplikasinya memberi tahu durasi. Untuk YouTube/YT Music, pasang ekstensi browser (lihat di atas) atau muat ulang ekstensinya di `chrome://extensions` setelah update.
+</details>
+
+<details>
+<summary><b>Kontrol rapat tidak muncul</b></summary>
+
+Pastikan ekstensi browser sudah dimuat dan aktif di `chrome://extensions`, lalu buka Pengaturan: bagian *Tab Chrome / Edge* harus menyebut ekstensi terhubung. Jika belum, klik **Hapus integrasi** lalu **Pasang integrasi**, dan muat ulang tab rapat.
 </details>
 
 <details>
