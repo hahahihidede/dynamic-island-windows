@@ -1024,7 +1024,7 @@ class DynamicIsland(QWidget):
 
     LAUNCH_ROW_H = 54
 
-    MEETING_H = 222
+    MEETING_H = 252  # kontrol rapat + slider volume
 
     def _expanded_height(self):
         if self.meeting_mode:
@@ -1188,7 +1188,7 @@ class DynamicIsland(QWidget):
             self.add_approval({
                 "id": f"meet:{s['key']}", "source": "meeting", "meet_key": s["key"], "app": s["app_name"],
                 "title": "Rapat terdeteksi. Masuk mode rapat?",
-                "text": "Island hanya menampilkan kontrol rapat (mic, kamera, share) sampai rapat selesai.",
+                "text": "Island hanya menampilkan kontrol rapat (mic, kamera, share) dan volume sampai rapat selesai.",
                 "buttons": [("enter", "Mode rapat"), ("skip", "Tidak")],
             })
 
@@ -2472,7 +2472,8 @@ class DynamicIsland(QWidget):
                 for label, dx in (("Mikrofon", -60), ("Kamera", 0), ("Share layar", 60)):
                     self._text(p, QRectF(cx + dx - 40, 147, 80, 14), label, self._font(10), self.pal["dim"],
                                Qt.AlignCenter)
-            y, ph = 168, 0
+            self._draw_volume(p, r, 182)  # volume tetap bisa diatur selama rapat
+            y, ph = 198, 0
         elif self.quiet:
             y, ph = 150 + self._seek_h(), 0
         else:

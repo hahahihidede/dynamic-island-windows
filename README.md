@@ -37,7 +37,7 @@
 |---|---|
 | <img src="docs/media.png" width="380"> | **🎵 Kontrol media apa pun** — YouTube, YouTube Music, Spotify, VLC, Windows Media Player, dan aplikasi lain yang tampil di kontrol media Windows. Play/pause, lagu berikutnya/sebelumnya, cover album, dan **bar posisi**: klik atau geser untuk lompat ke bagian mana pun, scroll untuk maju/mundur 5 detik. |
 | <img src="docs/meet.png" width="380"> | **🎥 Rapat online** — Google Meet, Microsoft Teams, dan Zoom (web maupun aplikasi desktop): nyalakan/matikan mic, kamera, dan share screen tanpa pindah jendela. Beberapa aplikasi sekaligus? Geser kiri/kanan antar halaman. |
-| <img src="docs/meeting.png" width="380"> | **👥 Mode rapat** — saat Meet, Teams, atau Zoom dimulai, island menawarkan *“Masuk mode rapat?”*. Jika ya, island hanya berisi kontrol **mic, kamera, dan share layar**: tanpa pintasan, volume, atau notifikasi yang mengganggu. Mode ini mati sendiri setelah rapat selesai, atau bisa dinyalakan manual kapan saja. |
+| <img src="docs/meeting.png" width="380"> | **👥 Mode rapat** — saat Meet, Teams, atau Zoom dimulai, island menawarkan *“Masuk mode rapat?”*. Jika ya, island hanya berisi kontrol **mic, kamera, share layar, dan volume**: tanpa pintasan atau notifikasi yang mengganggu. Mode ini mati sendiri setelah rapat selesai, atau bisa dinyalakan manual kapan saja. |
 | <img src="docs/english.png" width="380"> | **🌐 Bahasa Indonesia & English** — ganti bahasa dengan satu klik lewat tombol 🌐 di Pengaturan, jendela pintasan, klik kanan island, atau ikon tray. Instalasi baru otomatis mengikuti bahasa Windows. |
 | <img src="docs/approval.png" width="380"> | **✅ Approval di satu tempat** — dialog konfirmasi aplikasi ("Simpan? Ya/Tidak") dan notifikasi Windows (Teams, WhatsApp, Grok, dll.) muncul di island. Jawab atau buka aplikasinya tanpa mencari jendelanya. |
 | <img src="docs/picker.png" width="380"> | **🚀 Pintasan pilihan Anda** — pilih aplikasi yang tampil di island saat pertama dibuka, ubah urutannya, dan tambahkan **aplikasi web sendiri** (Notion, Trello, Jira, dll.) lewat tombol **+**. |
@@ -104,7 +104,7 @@ Island berada di tengah atas layar. Tidak ada yang diputar → menampilkan jam &
 
 - **Otomatis:** saat rapat Meet/Teams/Zoom terdeteksi, island bertanya *“Masuk mode rapat?”*: pilih **Mode rapat** atau **Tidak**. Pertanyaan hanya muncul sekali per rapat dan hilang sendiri setelah 40 detik.
 - **Manual:** klik ikon **👥** di baris bawah, klik kanan island → *Masuk mode rapat*, atau lewat Pengaturan.
-- Selama mode rapat, island hanya menampilkan **Mikrofon · Kamera · Share layar**. Notifikasi media dan kartu notifikasi tidak muncul.
+- Selama mode rapat, island hanya menampilkan **Mikrofon · Kamera · Share layar** dan slider **volume**. Notifikasi media dan kartu notifikasi tidak muncul.
 - Mode rapat mati sendiri ±15 detik setelah rapat berakhir. Klik **👥** hijau untuk keluar lebih cepat.
 - Tidak ingin ditawari? Matikan *Tawarkan mode rapat saat rapat dimulai* di Pengaturan.
 

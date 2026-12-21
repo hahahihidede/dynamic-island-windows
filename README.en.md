@@ -39,7 +39,7 @@
 |---|---|
 | <img src="docs/english.png" width="380"> | **🎵 Control any media**: YouTube, YouTube Music, Spotify, VLC, Windows Media Player and any other app that appears in the Windows media controls. Play/pause, next/previous, album art and a **seek bar**: click or drag to jump anywhere, scroll to skip 5 seconds back or forward. |
 | <img src="docs/meet.png" width="380"> | **🎥 Online meetings**: Google Meet, Microsoft Teams and Zoom (web and desktop apps). Turn your mic, camera and screen share on or off without switching windows. Several apps at once? Swipe left/right between pages. |
-| <img src="docs/meeting.png" width="380"> | **👥 Meeting mode**: when Meet, Teams or Zoom starts, the island asks *“Switch to meeting mode?”*. If you say yes, the island shows only **mic, camera and screen share** controls, with no shortcuts, volume or distracting notifications. It turns itself off after the meeting ends, and you can also turn it on manually any time. |
+| <img src="docs/meeting.png" width="380"> | **👥 Meeting mode**: when Meet, Teams or Zoom starts, the island asks *“Switch to meeting mode?”*. If you say yes, the island shows only **mic, camera, screen share and volume** controls, with no shortcuts or distracting notifications. It turns itself off after the meeting ends, and you can also turn it on manually any time. |
 | <img src="docs/approval.png" width="380"> | **✅ Approvals in one place**: app confirmation dialogs ("Save? Yes/No") and Windows notifications (Teams, WhatsApp, Grok, etc.) appear on the island. Answer them or open the app without hunting for its window. |
 | <img src="docs/picker.png" width="380"> | **🚀 Your own shortcuts**: choose which apps appear on the island the first time it opens, reorder them, and add **your own web apps** (Notion, Trello, Jira, etc.) with the **+** button. |
 | <img src="docs/light.png" width="380"> | **🌗 Dark & light themes**, Windows/per-app volume, battery indicator, clock, CPU & RAM, a list of running apps (which you can close from the island), plus a **notifications off** mode when you need focus. |
@@ -107,7 +107,7 @@ The island sits at the top center of your screen. Nothing playing → it shows t
 
 - **Automatic:** when a Meet/Teams/Zoom meeting is detected, the island asks *“Switch to meeting mode?”*: choose **Meeting mode** or **No**. It asks only once per meeting and the question disappears after 40 seconds.
 - **Manual:** click the **👥** icon in the bottom row, right-click the island → *Enter meeting mode*, or use Settings.
-- In meeting mode the island shows only **Microphone · Camera · Share screen**. Media notifications and notification cards are hidden.
+- In meeting mode the island shows only **Microphone · Camera · Share screen** and a **volume** slider. Media notifications and notification cards are hidden.
 - Meeting mode turns off by itself about 15 seconds after the meeting ends. Click the green **👥** to leave earlier.
 - Don't want to be asked? Turn off *Offer meeting mode when a meeting starts* in Settings.
 
