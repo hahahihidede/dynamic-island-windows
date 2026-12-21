@@ -41,8 +41,8 @@ EN = {
     "Mode rapat selesai": "Meeting mode ended",
     "Rapat sudah berakhir": "The meeting has ended",
     "Rapat terdeteksi. Masuk mode rapat?": "Meeting detected. Switch to meeting mode?",
-    "Island hanya menampilkan kontrol rapat (mic, kamera, share) dan volume sampai rapat selesai.":
-        "The island shows only meeting controls (mic, camera, share) and volume until the meeting ends.",
+    "Island hanya menampilkan kontrol rapat (mic, kamera, share), screenshot, rekam layar dan volume sampai rapat selesai.":
+        "The island shows only meeting controls (mic, camera, share), screenshot, screen record and volume until the meeting ends.",
     "Tidak": "No",
     "Masuk mode rapat": "Enter meeting mode",
     "Keluar dari mode rapat": "Exit meeting mode",
@@ -52,6 +52,7 @@ EN = {
     "Mode ini mati sendiri setelah rapat selesai.":
         "Mic, camera and share controls appear here as soon as the meeting starts. "
         "This mode turns itself off after the meeting ends.",
+    "Mati sendiri setelah rapat selesai.": "Turns off by itself after the meeting ends.",
     "Dalam rapat": "In a meeting",
     "Mikrofon": "Microphone",
     "Kamera": "Camera",

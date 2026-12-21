@@ -1188,7 +1188,7 @@ class DynamicIsland(QWidget):
             self.add_approval({
                 "id": f"meet:{s['key']}", "source": "meeting", "meet_key": s["key"], "app": s["app_name"],
                 "title": "Rapat terdeteksi. Masuk mode rapat?",
-                "text": "Island hanya menampilkan kontrol rapat (mic, kamera, share) dan volume sampai rapat selesai.",
+                "text": "Island hanya menampilkan kontrol rapat (mic, kamera, share), screenshot, rekam layar dan volume sampai rapat selesai.",
                 "buttons": [("enter", "Mode rapat"), ("skip", "Tidak")],
             })
 
@@ -1852,6 +1852,10 @@ class DynamicIsland(QWidget):
             return self.set_quiet(not self.quiet)
         if name == "bar_meeting":
             return self.set_meeting_mode(not self.meeting_mode)
+        if name in ("cap_shot", "cap_rec"):  # mode rapat; tidak bergantung pada pintasan yang dipilih
+            self.collapse()
+            QTimer.singleShot(450, lambda: self.capture.start("shot" if name == "cap_shot" else "rec"))
+            return
         if name.startswith("launch:"):
             key = name[7:]
             if key == "__add__":
@@ -2193,7 +2197,11 @@ class DynamicIsland(QWidget):
         cy, cx = 120 + sh, r.width() / 2
         if s["kind"] in MEETING_KINDS:
             desktop = s["source"] == "desktop"
-            for name, glyph, dx in (("mic", G["mic"], -60), ("cam", G["cam"], 0), ("share", G["share"], 60)):
+            # mode rapat: 5 tombol (mic, kamera, share, screenshot, rekam layar); biasa: 3 tombol rapat
+            offs = (-128, -64, 0) if self.meeting_mode else (-60, 0, 60)
+            if self.meeting_mode:
+                self._draw_capture_buttons(p, cx, cy, (64, 128))
+            for (name, glyph), dx in zip((("mic", G["mic"]), ("cam", G["cam"]), ("share", G["share"])), offs):
                 state = s.get("sharing" if name == "share" else name)
                 enabled = state is not None or desktop or name == "share"
                 if name == "share":
@@ -2307,6 +2315,13 @@ class DynamicIsland(QWidget):
         self.hub.control(cur, "seek", value)
         cur["position"], cur["pos_time"] = value, time.time()  # langsung terlihat sebelum status baru datang
         self.update()
+
+    MEETING_LABELS = (("Mikrofon", -128), ("Kamera", -64), ("Share layar", 0), ("Screenshot", 64), ("Rekam layar", 128))
+
+    def _draw_capture_buttons(self, p, cx, cy, offsets):
+        """Tombol screenshot & rekam layar (mode rapat), lewat Snipping Tool seperti pintasannya."""
+        for (name, glyph), dx in zip((("cap_shot", G["camera"]), ("cap_rec", G["record"])), offsets):
+            self._button(p, name, QRectF(cx + dx - 24, cy - 24, 48, 48), glyph, 19, bg=self.pal["chip"])
 
     def _draw_volume(self, p, r, y):
         pad = 20
@@ -2448,11 +2463,9 @@ class DynamicIsland(QWidget):
                        self._font(16, QFont.DemiBold), self.pal["text"])
             self._text(p, QRectF(pad + 52, 46, r.width() - 2 * pad - 52, 18),
                        "Menunggu rapat Meet, Teams atau Zoom…", self._font(12), self.pal["dim"])
-            p.setFont(self._font(11))
-            p.setPen(self.pal["faint"])
-            p.drawText(QRectF(pad, 86, r.width() - 2 * pad, 60), Qt.TextWordWrap | Qt.AlignTop,
-                       tr("Kontrol mic, kamera dan share muncul di sini begitu rapat dimulai. "
-                          "Mode ini mati sendiri setelah rapat selesai."))
+            self._text(p, QRectF(pad + 52, 64, r.width() - 2 * pad - 52, 16),
+                       "Mati sendiri setelah rapat selesai.", self._font(11), self.pal["faint"])
+            self._draw_capture_buttons(p, r.width() / 2, 120, (-32, 32))
         else:
             now = datetime.now()
             self._text(p, QRectF(pad, 14, r.width() - 2 * pad, 56), now.strftime("%H:%M"),
@@ -2467,11 +2480,12 @@ class DynamicIsland(QWidget):
             self._button(p, "page_prev", QRectF(0, 98, 20, 44), G["left"], 11, offset=False)
             self._button(p, "page_next", QRectF(r.width() - 20, 98, 20, 44), G["right"], 11, offset=False)
         if self.meeting_mode:
-            if cur and cur["kind"] in MEETING_KINDS:
-                cx = r.width() / 2
-                for label, dx in (("Mikrofon", -60), ("Kamera", 0), ("Share layar", 60)):
-                    self._text(p, QRectF(cx + dx - 40, 147, 80, 14), label, self._font(10), self.pal["dim"],
-                               Qt.AlignCenter)
+            cx = r.width() / 2
+            labels = (self.MEETING_LABELS if cur and cur["kind"] in MEETING_KINDS
+                      else (("Screenshot", -32), ("Rekam layar", 32)))
+            for label, dx in labels:
+                self._text(p, QRectF(cx + dx - 32, 147, 64, 14), label, self._font(10), self.pal["dim"],
+                           Qt.AlignCenter)
             self._draw_volume(p, r, 182)  # volume tetap bisa diatur selama rapat
             y, ph = 198, 0
         elif self.quiet:
