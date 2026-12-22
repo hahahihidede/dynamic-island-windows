@@ -83,7 +83,7 @@ G = {  # glyph Segoe Fluent Icons / MDL2
     "apps": "\uE71D", "settings": "\uE713", "hide": "\uED1A", "power": "\uE7E8", "close": "\uE711",
     "back": "\uE72B", "shield": "\uE83D", "bell": "\uEA8F", "quiet": "\uE708", "chat": "\uE8BD",
     "edit": "\uE70F", "stop": "\uE71A", "camera": "\uE722", "record": "\uE7C8", "copy": "\uE8C8", "video": "\uE714",
-    "people": "\uE716", "power": "\uE7E8", "lock": "\uE72E",
+    "people": "\uE716", "power": "\uE7E8", "lock": "\uE72E", "bright": "\uE706",
 }
 
 KIND_COLOR = {"youtube": QColor(255, 0, 0), "youtube_music": QColor(230, 0, 50),
@@ -896,6 +896,11 @@ class DynamicIsland(QWidget):
         self.cpu = self.ram = 0.0
         self.audio_state = {"master": None, "master_muted": False, "apps": []}
         self._pending_volume = None
+        self.brightness = None         # 0..1, None = layar tidak mendukung
+        self._bright_rect = QRectF()
+        self._bright_until = 0.0       # abaikan nilai lama dari Windows sesaat setelah digeser
+        self.bright = winsys.BrightnessWorker()  # dijalankan di main()
+        self.bright.updated.connect(self._on_brightness)
 
         self.preview_img = None
         self.preview_hwnd = 0
@@ -925,7 +930,7 @@ class DynamicIsland(QWidget):
 
         # mouse
         self._press = None        # (pos lokal, pos global, anchor awal)
-        self._drag = None         # None | "move" | "swipe" | "slider"
+        self._drag = None         # None | "move" | "swipe" | "slider" | "bright" | "seek"
         self._wheel_acc = 0
         self._wheel_time = 0.0
         self._mouse_was_down = False
@@ -1036,13 +1041,17 @@ class DynamicIsland(QWidget):
     LAUNCH_ROW_H = 54
 
     MEETING_H = 252  # kontrol rapat + slider volume
+    BRIGHT_H = 30    # baris slider kecerahan
+
+    def _bright_h(self):
+        return 0 if self.brightness is None else self.BRIGHT_H
 
     def _expanded_height(self):
         if self.meeting_mode:
-            return self.MEETING_H
+            return self.MEETING_H + self._bright_h()
         if self.quiet:
-            return 206 + self._seek_h()
-        h = 244 + self._seek_h() + self.LAUNCH_ROW_H * self._launch_rows()
+            return 206 + self._seek_h() + self._bright_h()
+        h = 244 + self._seek_h() + self._bright_h() + self.LAUNCH_ROW_H * self._launch_rows()
         if self._preview_height():
             h += self._preview_height() + 10
         return h
@@ -1082,6 +1091,7 @@ class DynamicIsland(QWidget):
             self.outside_timer.stop()
         self.audio.interval = 1.0 if is_open else 3.0
         self.hub.media.interval = 1.0 if is_open else 1.5
+        self.bright.set_active(mode == self.MODE_EXPANDED)
         if mode == self.MODE_EXPANDED:
             self._refresh_preview_target(force=True)
             if psutil and self.settings.get("show_stats"):
@@ -1462,6 +1472,28 @@ class DynamicIsland(QWidget):
             else:
                 self.audio.set_master(v)
 
+    # ------------------------------------------------------------ kecerahan layar
+    def _on_brightness(self, value):
+        if self._drag == "bright" or time.time() < self._bright_until:
+            return
+        resized = (value is None) != (self.brightness is None)
+        self.brightness = value
+        if self.mode == self.MODE_EXPANDED:
+            if resized:
+                self._animate(fade=False)
+            self.update()
+
+    def _set_brightness(self, v):
+        self.brightness = max(self.bright.MIN, min(1.0, v))
+        self._bright_until = time.time() + 1.5
+        self.bright.set(self.brightness)
+        self.update()
+
+    def _set_brightness_from_x(self, x):
+        r = self._bright_rect
+        if r.width() > 0:
+            self._set_brightness((x - r.left()) / r.width())
+
     # ------------------------------------------------------------ pratinjau
     def _find_window_for(self, s):
         if not s:
@@ -1732,6 +1764,9 @@ class DynamicIsland(QWidget):
             if self.mode == self.MODE_EXPANDED and self._slider_rect.adjusted(-4, -8, 4, 8).contains(e.position()):
                 self._drag = "slider"
                 self._set_volume_from_x(e.position().x())
+            elif self.mode == self.MODE_EXPANDED and self._bright_rect.adjusted(-4, -8, 4, 8).contains(e.position()):
+                self._drag = "bright"
+                self._set_brightness_from_x(e.position().x())
             elif self.mode == self.MODE_EXPANDED and self._seek_rect.adjusted(-6, -9, 6, 9).contains(e.position()):
                 self._drag = "seek"
                 self._seek_value = self._seek_from_x(e.position().x())
@@ -1755,6 +1790,9 @@ class DynamicIsland(QWidget):
         d = e.globalPosition() - g0
         if self._drag == "slider":
             self._set_volume_from_x(e.position().x())
+            return
+        if self._drag == "bright":
+            self._set_brightness_from_x(e.position().x())
             return
         if self._drag == "seek":
             self._seek_value = self._seek_from_x(e.position().x())
@@ -1788,6 +1826,8 @@ class DynamicIsland(QWidget):
         drag, self._drag = self._drag, None
         if drag == "slider":
             self._flush_volume()
+            return
+        if drag == "bright":
             return
         if drag == "seek":
             value, self._seek_value = self._seek_value, None
@@ -1834,6 +1874,10 @@ class DynamicIsland(QWidget):
             _, _, v, _, _ = self._volume_target()
             if v is not None:
                 self._apply_volume(max(0.0, min(1.0, v + (0.02 if delta > 0 else -0.02))))
+            return
+        if self._bright_rect.adjusted(-30, -14, 40, 14).contains(e.position()):
+            if self.brightness is not None:
+                self._set_brightness(self.brightness + (0.02 if delta > 0 else -0.02))
             return
         if len(self.pages) < 2:
             return
@@ -2131,6 +2175,7 @@ class DynamicIsland(QWidget):
         self.buttons = {}
         self._slider_rect = QRectF()
         self._seek_rect = QRectF()
+        self._bright_rect = QRectF()
         m = self.mode
         if m == self.MODE_EXPANDED:
             self._draw_expanded(p, r)
@@ -2373,11 +2418,27 @@ class DynamicIsland(QWidget):
             self._pill_button(p, "vol_target", chip, label, self.pal["chip"], self.pal["text"])
         else:
             self._text(p, chip, label, self._font(11, QFont.DemiBold), self.pal["dim"], Qt.AlignCenter)
-        sx, sw = chip.right() + 10, r.width() - chip.right() - 10 - pad - 40
-        self._slider_rect = QRectF(sx, y - 3, sw, 6)
+        self._slider_rect = self._draw_slider(p, r, y, value, muted)
+
+    def _draw_brightness(self, p, r, y):
+        if self.brightness is None:
+            return
+        pad = 20
+        self._text(p, QRectF(pad - 4, y - 14, 28, 28), G["bright"], self._icon_font(14), self.pal["text"],
+                   Qt.AlignCenter)
+        self._text(p, QRectF(pad + 28, y - 11, 78, 22), "Kecerahan", self._font(11, QFont.DemiBold),
+                   self.pal["dim"], Qt.AlignCenter)
+        self._bright_rect = self._draw_slider(p, r, y, self.brightness)
+
+    def _draw_slider(self, p, r, y, value, muted=False):
+        """Batang + persentase, dipakai volume dan kecerahan. Return kotak batangnya."""
+        pad = 20
+        sx = pad + 116
+        sw = r.width() - sx - pad - 40
+        bar = QRectF(sx, y - 3, sw, 6)
         p.setPen(Qt.NoPen)
         p.setBrush(self.pal["track"])
-        p.drawRoundedRect(self._slider_rect, 3, 3)
+        p.drawRoundedRect(bar, 3, 3)
         fill = QRectF(sx, y - 3, sw * value, 6)
         p.setBrush(self.pal["dim"] if muted else self.pal["text"])
         p.drawRoundedRect(fill, 3, 3)
@@ -2385,6 +2446,7 @@ class DynamicIsland(QWidget):
         p.drawEllipse(QPointF(sx + sw * value, y), 7, 7)
         self._text(p, QRectF(r.width() - pad - 36, y - 10, 36, 20), f"{round(value * 100)}%",
                    self._font(11, QFont.DemiBold), self.pal["dim"], Qt.AlignRight | Qt.AlignVCenter)
+        return bar
 
     def _draw_bottom_bar(self, p, r):
         pad = 20
@@ -2537,12 +2599,16 @@ class DynamicIsland(QWidget):
                 self._text(p, QRectF(cx + dx - 32, 147, 64, 14), label, self._font(10), self.pal["dim"],
                            Qt.AlignCenter)
             self._draw_volume(p, r, 182)  # volume tetap bisa diatur selama rapat
-            y, ph = 198, 0
+            self._draw_brightness(p, r, 212)
+            y, ph = 198 + self._bright_h(), 0
         elif self.quiet:
-            y, ph = 150 + self._seek_h(), 0
+            self._draw_brightness(p, r, 166 + self._seek_h())
+            y, ph = 150 + self._seek_h() + self._bright_h(), 0
         else:
             sh = self._seek_h()
             self._draw_volume(p, r, 170 + sh)
+            self._draw_brightness(p, r, 200 + sh)
+            sh += self._bright_h()
             self._draw_launchers(p, r, 194 + sh)
             y = 192 + sh + self.LAUNCH_ROW_H * self._launch_rows()
             ph = self._preview_height()
@@ -3718,6 +3784,7 @@ def main():
 
     island.show()
     audio.start()
+    island.bright.start()
     hub.start()
     if settings.first_run:
         # pertama kali dibuka setelah instalasi: pilih pintasan dulu

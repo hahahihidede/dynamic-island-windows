@@ -6,6 +6,7 @@ Bantuan Win32 untuk Dynamic Island (semuanya lokal, tanpa jaringan, tanpa hook g
   - kirim shortcut keyboard ke jendela tertentu
   - UI Automation: membaca/menekan tombol mic/kamera/share di Teams & Zoom desktop
   - AudioWorker: volume Windows + volume per aplikasi (Core Audio / pycaw)
+  - BrightnessWorker: kecerahan layar laptop (WMI) atau monitor eksternal (DDC/CI)
 """
 import os
 import re
@@ -478,6 +479,144 @@ class AudioWorker(QObject):
             except Exception:
                 endpoint = None  # perangkat audio berganti -> ambil ulang
                 time.sleep(1)
+
+
+# ---------------------------------------------------------------- Kecerahan layar
+
+class _PhysicalMonitor(ctypes.Structure):
+    _fields_ = [("handle", wintypes.HANDLE), ("description", wintypes.WCHAR * 128)]
+
+
+class _WmiBrightness:
+    """Layar bawaan laptop, lewat WMI lokal (root\\wmi)."""
+
+    def __init__(self):
+        import comtypes.client
+        self.wmi = comtypes.client.CoGetObject("winmgmts:\\\\.\\root\\wmi", dynamic=True)
+
+    def _first(self, cls):
+        for item in self.wmi.ExecQuery(f"SELECT * FROM {cls} WHERE Active=TRUE"):
+            return item
+        return None
+
+    def get(self):
+        item = self._first("WmiMonitorBrightness")
+        return None if item is None else item.Properties_.Item("CurrentBrightness").Value / 100
+
+    def set(self, value):
+        item = self._first("WmiMonitorBrightnessMethods")
+        args = item.Methods_.Item("WmiSetBrightness").InParameters.SpawnInstance_()
+        args.Properties_.Item("Timeout").Value = 0
+        args.Properties_.Item("Brightness").Value = round(value * 100)
+        item.ExecMethod_("WmiSetBrightness", args)
+
+
+class _DdcBrightness:
+    """Monitor eksternal, lewat DDC/CI (dxva2). Semua monitor yang mendukung diatur bersama."""
+
+    def __init__(self):
+        self.dll = ctypes.WinDLL("dxva2")
+        for name in ("GetMonitorBrightness", "SetMonitorBrightness"):
+            getattr(self.dll, name).restype = wintypes.BOOL
+        self.dll.GetMonitorBrightness.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.DWORD)] * 3
+        self.dll.SetMonitorBrightness.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        self.dll.GetNumberOfPhysicalMonitorsFromHMONITOR.argtypes = [wintypes.HMONITOR,
+                                                                     ctypes.POINTER(wintypes.DWORD)]
+        self.dll.GetPhysicalMonitorsFromHMONITOR.argtypes = [wintypes.HMONITOR, wintypes.DWORD, ctypes.c_void_p]
+        self.dll.DestroyPhysicalMonitors.argtypes = [wintypes.DWORD, ctypes.c_void_p]
+
+    def _each(self, fn):
+        """Jalankan fn(handle, min, kini, maks) untuk tiap monitor yang mendukung DDC/CI."""
+        screens = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.c_void_p, wintypes.LPARAM)
+        def cb(hmon, _dc, _rect, _data):
+            screens.append(hmon)
+            return True
+
+        user32.EnumDisplayMonitors(None, None, cb, 0)
+        out = []
+        for hmon in screens:
+            n = wintypes.DWORD()
+            if not self.dll.GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, ctypes.byref(n)) or not n.value:
+                continue
+            arr = (_PhysicalMonitor * n.value)()
+            if not self.dll.GetPhysicalMonitorsFromHMONITOR(hmon, n.value, arr):
+                continue
+            try:
+                for m in arr:
+                    lo, cur, hi = wintypes.DWORD(), wintypes.DWORD(), wintypes.DWORD()
+                    if self.dll.GetMonitorBrightness(m.handle, ctypes.byref(lo), ctypes.byref(cur),
+                                                     ctypes.byref(hi)) and hi.value > lo.value:
+                        out.append(fn(m.handle, lo.value, cur.value, hi.value))
+            finally:
+                self.dll.DestroyPhysicalMonitors(n.value, arr)
+        return out
+
+    def get(self):
+        values = self._each(lambda h, lo, cur, hi: (cur - lo) / (hi - lo))
+        return values[0] if values else None
+
+    def set(self, value):
+        self._each(lambda h, lo, cur, hi: self.dll.SetMonitorBrightness(h, round(lo + (hi - lo) * value)))
+
+
+class BrightnessWorker(QObject):
+    """Baca/atur kecerahan di thread sendiri (WMI & DDC bisa lambat). Nilai 0..1, None = tidak didukung."""
+    updated = Signal(object)
+    MIN = 0.01  # jangan sampai layar gelap total
+
+    def __init__(self):
+        super().__init__()
+        self.q = queue.Queue()
+        self.active = False  # True saat island terbuka: nilai dibaca berkala
+        self._thread = None
+
+    def start(self):
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._run, daemon=True)
+            self._thread.start()
+
+    def set_active(self, on):
+        if on != self.active:
+            self.active = on
+            self.q.put(None)  # bangunkan thread & baca ulang
+
+    def set(self, value):
+        self.q.put(max(self.MIN, min(1.0, value)))
+
+    def _run(self):
+        _com_init()
+        backend, value = None, None
+        while True:
+            try:
+                if value is not None and backend is not None:
+                    backend.set(value)
+                else:
+                    current = backend.get() if backend is not None else None
+                    if current is None:  # belum ada, atau layar berganti (mis. dock) -> cari lagi
+                        backend, current = self._find()
+                    self.updated.emit(current)
+            except Exception:
+                backend = None
+            try:
+                value = self.q.get(timeout=3.0 if self.active else None)
+                while value is not None and not self.q.empty():
+                    value = self.q.get_nowait() or value  # saat digeser cepat, cukup nilai terakhir
+            except queue.Empty:
+                value = None
+
+    @staticmethod
+    def _find():
+        for cls in (_WmiBrightness, _DdcBrightness):
+            try:
+                backend = cls()
+                current = backend.get()
+                if current is not None:
+                    return backend, current
+            except Exception:
+                continue
+        return None, None
 
 
 # ---------------------------------------------------------------- hotkey global (RegisterHotKey)

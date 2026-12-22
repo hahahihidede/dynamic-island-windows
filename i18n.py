@@ -68,6 +68,7 @@ EN = {
     "Charger dicabut": "Charger unplugged",
     "Baterai lemah": "Low battery",
     "Aplikasi": "App",
+    "Kecerahan": "Brightness",
     "Screenshot tersimpan": "Screenshot saved",
     "Rekaman tersimpan": "Recording saved",
     "Salin": "Copy",
