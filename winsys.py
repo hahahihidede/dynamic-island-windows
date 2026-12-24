@@ -2,7 +2,6 @@
 Bantuan Win32 untuk Dynamic Island (semuanya lokal, tanpa jaringan, tanpa hook global):
   - jendela aktif & status tombol mouse
   - daftar aplikasi yang sedang berjalan, fokus & tutup jendela
-  - pratinjau jendela (PrintWindow) -> QImage kecil
   - kirim shortcut keyboard ke jendela tertentu
   - UI Automation: membaca/menekan tombol mic/kamera/share di Teams & Zoom desktop
   - AudioWorker: volume Windows + volume per aplikasi (Core Audio / pycaw)
@@ -17,7 +16,6 @@ import threading
 from ctypes import wintypes
 
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QImage
 
 try:
     import psutil
@@ -25,7 +23,6 @@ except ImportError:
     psutil = None
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
-gdi32 = ctypes.WinDLL("gdi32")
 dwmapi = ctypes.WinDLL("dwmapi")
 kernel32 = ctypes.WinDLL("kernel32")
 
@@ -43,25 +40,8 @@ user32.PostMessageW.argtypes = [wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, w
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
-user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, ctypes.c_uint]
-user32.GetDC.argtypes = [wintypes.HWND]
-user32.GetDC.restype = wintypes.HDC
-user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
 user32.IsWindow.argtypes = [wintypes.HWND]
 user32.IsWindowEnabled.argtypes = [wintypes.HWND]
-gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
-gdi32.CreateCompatibleDC.restype = wintypes.HDC
-gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
-gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
-gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
-gdi32.SelectObject.restype = wintypes.HGDIOBJ
-gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
-gdi32.DeleteDC.argtypes = [wintypes.HDC]
-gdi32.SetStretchBltMode.argtypes = [wintypes.HDC, ctypes.c_int]
-gdi32.StretchBlt.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                             wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.DWORD]
-gdi32.GetDIBits.argtypes = [wintypes.HDC, wintypes.HBITMAP, ctypes.c_uint, ctypes.c_uint,
-                            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
 dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
 
 WM_CLOSE = 0x0010
@@ -270,57 +250,6 @@ def click_button(btn_hwnd):
     return bool(user32.PostMessageW(btn_hwnd, BM_CLICK, 0, 0))
 
 
-# ---------------------------------------------------------------- pratinjau jendela
-
-class BITMAPINFOHEADER(ctypes.Structure):
-    _fields_ = [("biSize", wintypes.DWORD), ("biWidth", ctypes.c_long), ("biHeight", ctypes.c_long),
-                ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD),
-                ("biCompression", wintypes.DWORD), ("biSizeImage", wintypes.DWORD),
-                ("biXPelsPerMeter", ctypes.c_long), ("biYPelsPerMeter", ctypes.c_long),
-                ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD)]
-
-
-def capture_window(hwnd, max_w=520, max_h=300):
-    """Ambil gambar jendela (walau tertutup jendela lain) dan perkecil. Tidak disimpan ke mana pun."""
-    if not hwnd or not user32.IsWindow(hwnd) or user32.IsIconic(hwnd):
-        return None
-    _, _, w, h = window_rect(hwnd)
-    if w < 50 or h < 50 or w > 10000 or h > 10000:
-        return None
-    scale = min(max_w / w, max_h / h, 1.0)
-    tw, th = max(1, int(w * scale)), max(1, int(h * scale))
-    screen = user32.GetDC(0)
-    full_dc = gdi32.CreateCompatibleDC(screen)
-    small_dc = gdi32.CreateCompatibleDC(screen)
-    full_bmp = gdi32.CreateCompatibleBitmap(screen, w, h)
-    small_bmp = gdi32.CreateCompatibleBitmap(screen, tw, th)
-    old1 = gdi32.SelectObject(full_dc, full_bmp)
-    old2 = gdi32.SelectObject(small_dc, small_bmp)
-    try:
-        if not user32.PrintWindow(hwnd, full_dc, 2):  # PW_RENDERFULLCONTENT
-            return None
-        gdi32.SetStretchBltMode(small_dc, 4)  # HALFTONE
-        gdi32.StretchBlt(small_dc, 0, 0, tw, th, full_dc, 0, 0, w, h, 0x00CC0020)
-        bih = BITMAPINFOHEADER()
-        bih.biSize = ctypes.sizeof(BITMAPINFOHEADER)
-        bih.biWidth, bih.biHeight, bih.biPlanes, bih.biBitCount = tw, -th, 1, 32
-        buf = ctypes.create_string_buffer(tw * th * 4)
-        gdi32.SelectObject(small_dc, old2)
-        if not gdi32.GetDIBits(small_dc, small_bmp, 0, th, buf, ctypes.byref(bih), 0):
-            return None
-        img = QImage(buf.raw, tw, th, tw * 4, QImage.Format_RGB32).copy()
-        if img.isNull():
-            return None
-        return img
-    finally:
-        gdi32.SelectObject(full_dc, old1)
-        gdi32.DeleteObject(full_bmp)
-        gdi32.DeleteObject(small_bmp)
-        gdi32.DeleteDC(full_dc)
-        gdi32.DeleteDC(small_dc)
-        user32.ReleaseDC(0, screen)
-
-
 # ---------------------------------------------------------------- shortcut keyboard
 
 VK = {"ctrl": 0x11, "shift": 0x10, "alt": 0x12}
@@ -481,6 +410,87 @@ class AudioWorker(QObject):
                 time.sleep(1)
 
 
+def exclude_from_capture(hwnd):
+    """Sembunyikan jendela dari screenshot, rekaman & share layar (Windows 10 2004+)."""
+    user32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+    return bool(user32.SetWindowDisplayAffinity(hwnd, 0x11))  # WDA_EXCLUDEFROMCAPTURE
+
+
+class _AppBarData(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("hWnd", wintypes.HWND), ("uCallbackMessage", wintypes.UINT),
+                ("uEdge", wintypes.UINT), ("rc", wintypes.RECT), ("lParam", wintypes.LPARAM)]
+
+
+class _MonitorInfo(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD)]
+
+
+class EdgeReserve:
+    """Pesan ruang di keempat pinggir layar (AppBar, cara resmi yang dipakai taskbar) supaya jendela yang
+    di-maximize menyesuaikan diri ke bagian dalam. Dilepas -> jendela kembali memenuhi layar."""
+    NEW, REMOVE, QUERYPOS, SETPOS = 0, 1, 2, 3
+    LEFT, TOP, RIGHT, BOTTOM = 0, 1, 2, 3
+
+    def __init__(self):
+        self.bars = {}      # sisi -> hwnd (jendela kecil tak terlihat, hanya sebagai pemegang tempat)
+        self._shell = ctypes.WinDLL("shell32").SHAppBarMessage
+        self._shell.argtypes = [wintypes.DWORD, ctypes.POINTER(_AppBarData)]
+        self._shell.restype = ctypes.c_size_t
+        user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                           ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND,
+                                           wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID]
+        user32.CreateWindowExW.restype = wintypes.HWND
+        user32.DestroyWindow.argtypes = [wintypes.HWND]
+        user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        user32.MonitorFromWindow.restype = wintypes.HMONITOR
+        user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MonitorInfo)]
+
+    @staticmethod
+    def monitor_rects(hwnd):
+        """(layar, area kerja) monitor tempat hwnd berada, piksel fisik: (kiri, atas, kanan, bawah)."""
+        info = _MonitorInfo(cbSize=ctypes.sizeof(_MonitorInfo))
+        user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info))
+        return tuple((r.left, r.top, r.right, r.bottom) for r in (info.rcMonitor, info.rcWork))
+
+    def _data(self, edge, hwnd):
+        return _AppBarData(cbSize=ctypes.sizeof(_AppBarData), hWnd=hwnd, uCallbackMessage=0x8000 + 77, uEdge=edge)
+
+    def reserve(self, monitor, size):
+        """Pesan / ubah tebal ruang di semua sisi `monitor` (piksel fisik)."""
+        for edge in (self.TOP, self.BOTTOM, self.LEFT, self.RIGHT):
+            if edge not in self.bars:
+                hwnd = user32.CreateWindowExW(0x08000080, "Static", None, 0x80000000, 0, 0, 1, 1, None, None, None, None)
+                if not hwnd:
+                    continue
+                if not self._shell(self.NEW, ctypes.byref(self._data(edge, hwnd))):
+                    user32.DestroyWindow(hwnd)
+                    continue
+                self.bars[edge] = hwnd
+            d = self._data(edge, self.bars[edge])
+
+            def trim():
+                if edge == self.TOP:
+                    d.rc.bottom = d.rc.top + size
+                elif edge == self.BOTTOM:
+                    d.rc.top = d.rc.bottom - size
+                elif edge == self.LEFT:
+                    d.rc.right = d.rc.left + size
+                else:
+                    d.rc.left = d.rc.right - size
+            d.rc = wintypes.RECT(*monitor)
+            trim()
+            self._shell(self.QUERYPOS, ctypes.byref(d))  # Windows menggeser jika sisi itu ditempati taskbar
+            trim()
+            self._shell(self.SETPOS, ctypes.byref(d))
+
+    def release(self):
+        for edge, hwnd in self.bars.items():
+            self._shell(self.REMOVE, ctypes.byref(self._data(edge, hwnd)))
+            user32.DestroyWindow(hwnd)
+        self.bars = {}
+
+
 # ---------------------------------------------------------------- Kecerahan layar
 
 class _PhysicalMonitor(ctypes.Structure):
@@ -571,6 +581,7 @@ class BrightnessWorker(QObject):
         self.q = queue.Queue()
         self.active = False  # True saat island terbuka: nilai dibaca berkala
         self._thread = None
+        self._stop = False
 
     def start(self):
         if self._thread is None:
@@ -584,6 +595,16 @@ class BrightnessWorker(QObject):
 
     def set(self, value):
         self.q.put(max(self.MIN, min(1.0, value)))
+
+    def refresh(self):
+        self.q.put(None)
+
+    def stop(self, value):
+        """Setel nilai terakhir lalu tunggu benar-benar diterapkan (dipakai saat aplikasi keluar)."""
+        if self._thread is not None:
+            self._stop = True
+            self.set(value)
+            self._thread.join(3)
 
     def _run(self):
         _com_init()
@@ -599,6 +620,8 @@ class BrightnessWorker(QObject):
                     self.updated.emit(current)
             except Exception:
                 backend = None
+            if self._stop and value is not None and self.q.empty():
+                return
             try:
                 value = self.q.get(timeout=3.0 if self.active else None)
                 while value is not None and not self.q.empty():

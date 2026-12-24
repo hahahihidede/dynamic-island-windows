@@ -45,6 +45,7 @@
 
 **Juga ada:**
 
+- 💡 **Lampu tepi**: pinggir layar menyala terang seperti ring light, supaya wajah lebih jelas di kamera saat rapat atau membuka Kamera. Warna dan tebalnya bisa diatur, klik tetap tembus ke aplikasi di baliknya.
 - 📸 **Screenshot & rekam layar** pakai Snipping Tool bawaan Windows. Setelah selesai muncul tombol **Salin / Buka / Folder**.
 - 🎙️ **Kamera & Perekam Suara**: ambil foto, rekam video, mulai/jeda/stop rekaman suara langsung dari island.
 - 🖱️ Island bisa **digeser** ke mana saja, otomatis **mengecil & transparan** saat Anda bekerja di aplikasi lain, dan **jalan otomatis** saat Windows menyala (opsional).
@@ -78,7 +79,7 @@ Island berada di tengah atas layar. Tidak ada yang diputar → menampilkan jam &
 | **Klik dua kali** island yang sudah digeser | Kembali ke tengah atas |
 | **Panah ‹ ›** atau **scroll** di area kontrol | Pindah antar aplikasi (musik, rapat, kamera, …) |
 | **Klik / geser bar merah** | Lompat ke posisi video/lagu · scroll di bar = ±5 detik |
-| **Klik kanan** island | Menu: pengaturan, daftar aplikasi, kembalikan ke tengah, mode rapat, notifikasi, ganti bahasa, kunci layar, matikan komputer, sembunyikan, keluar |
+| **Klik kanan** island | Menu: pengaturan, daftar aplikasi, kembalikan ke tengah, mode rapat, notifikasi, lampu tepi, ganti bahasa, kunci layar, matikan komputer, sembunyikan, keluar |
 
 | Shortcut | Fungsi |
 |---|---|
@@ -104,9 +105,19 @@ Island berada di tengah atas layar. Tidak ada yang diputar → menampilkan jam &
 
 - **Otomatis:** saat rapat Meet/Teams/Zoom terdeteksi, island bertanya *“Masuk mode rapat?”*: pilih **Mode rapat** atau **Tidak**. Pertanyaan hanya muncul sekali per rapat dan hilang sendiri setelah 40 detik.
 - **Manual:** klik ikon **👥** di baris bawah, klik kanan island → *Masuk mode rapat*, atau lewat Pengaturan.
-- Selama mode rapat, island hanya menampilkan **Mikrofon · Kamera · Share layar · Screenshot · Rekam layar** dan slider **volume** serta **kecerahan**. Screenshot & rekam layar tetap tersedia walaupun pintasannya tidak dipilih. Notifikasi media dan kartu notifikasi tidak muncul.
+- Selama mode rapat, island hanya menampilkan **Mikrofon · Kamera · Share layar · Screenshot · Rekam layar · Lampu tepi** dan slider **volume** serta **kecerahan**. Screenshot & rekam layar tetap tersedia walaupun pintasannya tidak dipilih. Notifikasi media dan kartu notifikasi tidak muncul.
 - Mode rapat mati sendiri ±15 detik setelah rapat berakhir. Klik **👥** hijau untuk keluar lebih cepat.
 - Tidak ingin ditawari? Matikan *Tawarkan mode rapat saat rapat dimulai* di Pengaturan.
+
+### Lampu tepi 💡
+
+- Klik tombol **💡 Lampu tepi** di halaman rapat, mode rapat, atau halaman Kamera. Bisa juga lewat klik kanan island → *Nyalakan lampu tepi*.
+- Saat menyala muncul baris pengaturan: klik **Putih / Netral / Hangat** untuk mengganti warna cahaya, geser slider untuk menebalkan bingkainya.
+- Aplikasi yang di-maximize otomatis mengecil ke dalam bingkai sehingga isinya tidak tertutup, lalu kembali memenuhi layar saat lampu dimatikan. Jendela yang tidak di-maximize dan aplikasi layar penuh (F11, video) tidak ikut menyesuaikan.
+- Hanya pinggir layar yang terang: cahayanya otomatis penuh, sedangkan bagian tengah tetap di kecerahan semula. Slider kecerahan berubah menjadi **Tengah** dan hanya mengatur bagian tengah. Kecerahan layar kembali seperti semula saat lampu dimatikan.
+- Dengan lebih dari satu monitor, atau layar yang kecerahannya tidak bisa diatur, bingkainya tetap tampil tetapi seterang kecerahan layar saat itu.
+- Arahkan kursor ke pinggir layar dan lampunya meredup sebentar, supaya isi di baliknya terlihat.
+- Lampu tidak ikut tampil di screenshot atau share layar (Windows 10 versi 2004 ke atas), dan padam sendiri ±15 detik setelah rapat selesai atau Kamera ditutup.
 
 ### Ganti bahasa 🌐
 

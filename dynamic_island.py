@@ -83,7 +83,7 @@ G = {  # glyph Segoe Fluent Icons / MDL2
     "apps": "\uE71D", "settings": "\uE713", "hide": "\uED1A", "power": "\uE7E8", "close": "\uE711",
     "back": "\uE72B", "shield": "\uE83D", "bell": "\uEA8F", "quiet": "\uE708", "chat": "\uE8BD",
     "edit": "\uE70F", "stop": "\uE71A", "camera": "\uE722", "record": "\uE7C8", "copy": "\uE8C8", "video": "\uE714",
-    "people": "\uE716", "power": "\uE7E8", "lock": "\uE72E", "bright": "\uE706",
+    "people": "\uE716", "power": "\uE7E8", "lock": "\uE72E", "bright": "\uE706", "bulb": "\uEA80",
 }
 
 KIND_COLOR = {"youtube": QColor(255, 0, 0), "youtube_music": QColor(230, 0, 50),
@@ -128,7 +128,6 @@ DEFAULTS = {
     "theme": "dark",
     "hover_expand": True,
     "dim_when_inactive": True,
-    "preview": True,
     "toast_mode": "approval",   # approval | all | off
     "dialogs": True,
     "desktop_meetings": True,
@@ -136,6 +135,9 @@ DEFAULTS = {
     "notify_battery": True,
     "show_stats": True,
     "volume_target": "windows",  # windows | app
+    "edge_level": 0.4,           # tebal lampu tepi 0..1
+    "edge_tone": "neutral",      # cool | neutral | warm
+    "edge_restore": None,        # kecerahan asli selama lampu tepi menyala (dipulihkan jika aplikasi mati mendadak)
     "pos": None,                 # [center_x, top]
     "quiet_mode": False,         # notifikasi mati: hanya kontrol media + sembunyikan/tutup
     "meeting_prompt": True,      # tawarkan "mode rapat" saat rapat (Meet/Teams/Zoom) terdeteksi
@@ -812,41 +814,131 @@ def uninstall_shortcuts():
 
 
 # =====================================================================
-# Pratinjau jendela (thread sendiri, hanya saat island terbuka)
-# =====================================================================
-class PreviewWorker(QObject):
-    captured = Signal(int, QImage)
-
-    def __init__(self):
-        super().__init__()
-        self.hwnd = 0
-        self.active = False
-        self._event = threading.Event()
-        threading.Thread(target=self._run, daemon=True).start()
-
-    def set_target(self, hwnd, active):
-        changed = hwnd != self.hwnd or active != self.active
-        self.hwnd, self.active = hwnd or 0, active
-        if changed:
-            self._event.set()
-
-    def _run(self):
-        while True:
-            self._event.wait(1.5)
-            self._event.clear()
-            hwnd = self.hwnd
-            if not (self.active and hwnd):
-                continue
-            try:
-                img = winsys.capture_window(hwnd, 700, 400)
-            except Exception:
-                img = None
-            self.captured.emit(hwnd, img if img is not None else QImage())
-
-
-# =====================================================================
 # Island
 # =====================================================================
+class EdgeLight(QWidget):
+    """Lampu tepi: bingkai terang di pinggir layar untuk menerangi wajah di depan kamera.
+    Klik tembus ke aplikasi di bawahnya, dan tidak ikut terlihat di screenshot/share layar.
+    Kecerahan layar (lampu latar) selalu berlaku untuk seluruh layar. Agar hanya pinggirnya yang terang,
+    lampu latar dinaikkan penuh dan selain bingkai digelapkan kembali (`dim`) ke kecerahan semula."""
+    TONES = {"cool": ("Putih", QColor(232, 242, 255)), "neutral": ("Netral", QColor(255, 249, 240)),
+             "warm": ("Hangat", QColor(255, 214, 170))}
+
+    def __init__(self, island):
+        super().__init__()
+        self.island = island
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+                            | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.level, self.color = 0.4, self.TONES["neutral"][1]
+        self.frame = QRectF()
+        self.dim = 0.0    # 0..1, kegelapan lapisan di luar bingkai
+        self.glow = 1.0   # meredup saat kursor di pinggir
+        self._fg = 0
+        self.space = winsys.EdgeReserve()  # aplikasi yang di-maximize mengecil ke dalam bingkai
+        self._screen = None                # (layar, skala) yang ruangnya sedang dipesan
+        self.pointer_timer = QTimer(self, interval=120, timeout=self._follow)
+        self.space_timer = QTimer(self, singleShot=True, interval=350, timeout=self._reserve)
+
+    @staticmethod
+    def dim_for(wanted, backlight):
+        """Kegelapan lapisan hitam agar lampu latar `backlight` terlihat seperti `wanted` (gamma 2.2)."""
+        lum = lambda b: 0.05 + 0.95 * b  # 0% di laptop tidak benar-benar gelap
+        return 1 - min(1.0, lum(wanted) / lum(backlight)) ** (1 / 2.2)
+
+    def set_dim(self, dim):
+        if abs(dim - self.dim) > 0.001:
+            self.dim = dim
+            self.update()
+
+    def configure(self, level, tone):
+        if level != self.level and self.isVisible():
+            self.space_timer.start()  # tunggu slider berhenti, agar jendela lain tidak berubah ukuran terus
+        self.level = level
+        self.color = self.TONES.get(tone, self.TONES["neutral"])[1]
+        self.update()
+
+    def thickness(self):
+        return 16 + 104 * self.level
+
+    def turn_on(self):
+        self._follow()
+        self.show()
+        winsys.exclude_from_capture(int(self.winId()))
+        self.pointer_timer.start()
+        self.island.raise_()
+
+    def turn_off(self):
+        self.pointer_timer.stop()
+        self.space_timer.stop()
+        self.space.release()
+        self._screen = None
+        self.hide()
+
+    def _reserve(self):
+        if self._screen:
+            monitor, scale = self._screen
+            self.space.reserve(monitor, round(self.thickness() * scale))
+
+    def _follow(self):
+        """Ikuti layar tempat island berada; meredup saat kursor di pinggir agar isi di baliknya terlihat."""
+        scr = QApplication.screenAt(self.island.geometry().center()) or QApplication.primaryScreen()
+        full = scr.geometry().adjusted(0, 0, 0, -1)  # -1: jangan dianggap aplikasi layar penuh oleh Windows
+        if full != self.geometry():
+            self.setGeometry(full)
+        monitor, _ = self.space.monitor_rects(int(self.winId()))
+        scale = scr.devicePixelRatio()
+        if self._screen != (monitor, scale):  # baru menyala, pindah layar, atau resolusi berubah
+            self.space.release()
+            self._screen = (monitor, scale)
+            _, work = self.space.monitor_rects(int(self.winId()))  # bingkai tidak menutupi taskbar
+            self.frame = QRectF((work[0] - monitor[0]) / scale, (work[1] - monitor[1]) / scale,
+                                (work[2] - work[0]) / scale, (work[3] - work[1]) / scale
+                                ) & QRectF(0, 0, full.width(), full.height())
+            self._reserve()
+            self.update()
+        geo = self.frame.toAlignedRect().translated(full.topLeft())
+        fg = winsys.foreground_window()
+        if fg != self._fg:  # taskbar bisa naik ke atas lapisan saat diklik
+            self._fg = fg
+            if self.isVisible() and not winsys.foreground_is_own():
+                self.raise_()
+                self.island.raise_()
+        t = round(self.thickness())
+        pos = QCursor.pos()
+        near = (geo.contains(pos) and not geo.adjusted(t, t, -t, -t).contains(pos)
+                and not self.island.geometry().contains(pos))
+        glow = 0.15 if near else 1.0  # hanya bingkai yang meredup; bagian tengah tidak berubah
+        if glow != self.glow:
+            self.glow = glow
+            self.update()
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        if self.dim > 0:
+            p.fillRect(self.rect(), QColor(0, 0, 0, round(255 * self.dim)))
+        p.setOpacity(self.glow)
+        r, t = self.frame, self.thickness()
+        solid = t * 0.6
+        inner = 10 + t  # sudut dalam sedikit membulat, tidak memotong sudut jendela
+        path = QPainterPath()
+        path.setFillRule(Qt.OddEvenFill)
+        path.addRect(r)
+        path.addRoundedRect(r.adjusted(solid, solid, -solid, -solid), inner - solid, inner - solid)
+        p.fillPath(path, self.color)
+        p.setBrush(Qt.NoBrush)
+        d = solid + 0.5
+        while d < t:  # memudar halus ke arah dalam
+            c = QColor(self.color)
+            c.setAlphaF((1 - (d - solid) / (t - solid)) ** 1.5)
+            p.setPen(QPen(c, 1))
+            p.drawRoundedRect(r.adjusted(d, d, -d, -d), inner - d, inner - d)
+            d += 1
+        p.end()
+
+
 class DynamicIsland(QWidget):
     MODE_COMPACT, MODE_EXPANDED, MODE_NOTIFY, MODE_APPS, MODE_APPROVAL = range(5)
     open_settings = Signal()
@@ -884,7 +976,6 @@ class DynamicIsland(QWidget):
         self._slider_rect = QRectF()
         self._seek_rect = QRectF()
         self._seek_value = None
-        self._preview_rect = QRectF()
 
         self.sessions, self.pages = [], []
         self.selected_key = None
@@ -901,11 +992,12 @@ class DynamicIsland(QWidget):
         self._bright_until = 0.0       # abaikan nilai lama dari Windows sesaat setelah digeser
         self.bright = winsys.BrightnessWorker()  # dijalankan di main()
         self.bright.updated.connect(self._on_brightness)
-
-        self.preview_img = None
-        self.preview_hwnd = 0
-        self.preview = PreviewWorker()
-        self.preview.captured.connect(self._on_preview)
+        self.edge = EdgeLight(self)
+        self.edge_on = False
+        self._edge_boost = False       # True: lampu latar penuh, slider kecerahan mengatur bagian tengah saja
+        self._edge_wait = False        # menunggu nilai kecerahan terkini sebelum menaikkan lampu latar
+        self._edge_rect = QRectF()
+        self._edge_seen = 0.0          # terakhir kali ada rapat/kamera saat lampu tepi menyala
 
         self.apps_list = []
         self.apps_scroll = 0
@@ -930,7 +1022,7 @@ class DynamicIsland(QWidget):
 
         # mouse
         self._press = None        # (pos lokal, pos global, anchor awal)
-        self._drag = None         # None | "move" | "swipe" | "slider" | "bright" | "seek"
+        self._drag = None         # None | "move" | "swipe" | "slider" | "bright" | "edge" | "seek"
         self._wheel_acc = 0
         self._wheel_time = 0.0
         self._mouse_was_down = False
@@ -956,7 +1048,6 @@ class DynamicIsland(QWidget):
         self.notify_timer = QTimer(self, singleShot=True, interval=2800, timeout=self._end_notify)
         self.volume_timer = QTimer(self, singleShot=True, interval=60, timeout=self._flush_volume)
         self._stats_next = 0.0
-        self._target_next = 0.0
         self._update_stats(first=True)
 
         hub.sessions_changed.connect(self.on_sessions)
@@ -1046,22 +1137,16 @@ class DynamicIsland(QWidget):
     def _bright_h(self):
         return 0 if self.brightness is None else self.BRIGHT_H
 
+    def _sliders_h(self):
+        """Tinggi baris tambahan: kecerahan (jika didukung) + lampu tepi (saat menyala)."""
+        return self._bright_h() + (self.BRIGHT_H if self.edge_on else 0)
+
     def _expanded_height(self):
         if self.meeting_mode:
-            return self.MEETING_H + self._bright_h()
+            return self.MEETING_H + self._sliders_h()
         if self.quiet:
-            return 206 + self._seek_h() + self._bright_h()
-        h = 244 + self._seek_h() + self._bright_h() + self.LAUNCH_ROW_H * self._launch_rows()
-        if self._preview_height():
-            h += self._preview_height() + 10
-        return h
-
-    def _preview_height(self):
-        img = self.preview_img
-        if not (self.settings.get("preview") and img is not None and not img.isNull() and self.current()):
-            return 0
-        w = EXPANDED_W - 40
-        return int(min(180, w * img.height() / max(1, img.width())))
+            return 206 + self._seek_h() + self._sliders_h()
+        return 244 + self._seek_h() + self._sliders_h() + self.LAUNCH_ROW_H * self._launch_rows()
 
     def _animate(self, fade=True):
         target = self._target_size()
@@ -1091,13 +1176,9 @@ class DynamicIsland(QWidget):
             self.outside_timer.stop()
         self.audio.interval = 1.0 if is_open else 3.0
         self.hub.media.interval = 1.0 if is_open else 1.5
-        self.bright.set_active(mode == self.MODE_EXPANDED)
-        if mode == self.MODE_EXPANDED:
-            self._refresh_preview_target(force=True)
-            if psutil and self.settings.get("show_stats"):
-                self._update_stats()
-        else:
-            self.preview.set_target(0, False)
+        self.bright.set_active(mode == self.MODE_EXPANDED or self.edge_on)
+        if mode == self.MODE_EXPANDED and psutil and self.settings.get("show_stats"):
+            self._update_stats()
         self._animate(fade=changed)
         self._sync_anim_timer()
 
@@ -1120,7 +1201,7 @@ class DynamicIsland(QWidget):
         return bool(self.settings.get("quiet_mode"))
 
     def set_quiet(self, on):
-        """Mode senyap: tanpa notifikasi/approval/pratinjau/volume/pintasan — hanya kontrol media,
+        """Mode senyap: tanpa notifikasi/approval/volume/pintasan — hanya kontrol media,
         sembunyikan, dan tutup. Pemindaian latar juga dihentikan (lebih hemat)."""
         self.settings.set("quiet_mode", bool(on))
         s, hub = self.settings, self.hub
@@ -1135,22 +1216,18 @@ class DynamicIsland(QWidget):
                 if a["source"] == "pipe":
                     hub.pipe.answer(a["id"], "ask")  # Claude Code menampilkan dialognya sendiri
             self.approvals = []
-            self.preview.set_target(0, False)
-            self.preview_img = None
             self.notify_timer.stop()
         self.refresh_active()
         if self.mode in (self.MODE_APPS, self.MODE_APPROVAL, self.MODE_NOTIFY):
             self.set_mode(self.MODE_EXPANDED if self.mode != self.MODE_NOTIFY else self.MODE_COMPACT)
         else:
-            if self.mode == self.MODE_EXPANDED:
-                self._refresh_preview_target(force=True)
             self._animate(fade=False)
         self.quiet_changed.emit(bool(on))
         self.update()
 
     def set_meeting_mode(self, on, key=None):
         """Mode rapat: island hanya berisi kontrol rapat (mic, kamera, share) — tanpa pintasan,
-        volume, pratinjau, notifikasi media atau kartu notifikasi. Keluar otomatis saat rapat selesai."""
+        notifikasi media atau kartu notifikasi. Keluar otomatis saat rapat selesai."""
         on = bool(on)
         if on and self.quiet:
             self.set_quiet(False)  # mode senyap menyembunyikan rapat; mode rapat butuh kontrolnya
@@ -1163,8 +1240,6 @@ class DynamicIsland(QWidget):
             self.remove_approval(a["id"])
         if on:
             self.notify_timer.stop()
-            self.preview.set_target(0, False)
-            self.preview_img = None
             for a in list(self.approvals):
                 if a["source"] in ("toast", "dialog"):
                     self._hidden_approvals.add(a["id"])
@@ -1297,13 +1372,12 @@ class DynamicIsland(QWidget):
         if self.mode == self.MODE_EXPANDED:
             if psutil and self.settings.get("show_stats") and now >= self._stats_next:
                 self._update_stats()
-            if now >= self._target_next:
-                self._refresh_preview_target()
         elif now >= self._stats_next + 28:
             self._update_stats()  # baterai: cukup tiap ~30 dtk saat tertutup
         if self.mode == self.MODE_APPS:
             self.refresh_apps()
         self._expire_toasts()
+        self._check_edge_light(now)
         self._sync_anim_timer()
         if not self.anim_timer.isActive():
             self.update()  # jam
@@ -1378,8 +1452,6 @@ class DynamicIsland(QWidget):
             if (cur and cur["kind"] not in MEETING_KINDS and cur["kind"] not in NON_MEDIA_KINDS and cur["playing"]
                     and self.settings.get("notify_media")):
                 self.notify(G["music"], cur["title"], cur["artist"] or cur["app_name"], GREEN, cur)
-            if self.mode == self.MODE_EXPANDED:
-                self._refresh_preview_target(force=True)
         if (had != (cur is not None) and self.mode == self.MODE_COMPACT) or self.mode == self.MODE_EXPANDED:
             self._animate(fade=False)  # mis. baris posisi muncul/hilang
         self._sync_anim_timer()
@@ -1399,8 +1471,6 @@ class DynamicIsland(QWidget):
         self._last_track = (cur["key"], cur["title"], cur["artist"]) if cur else None
         w = self.width()
         self._run_anim(self.slide_anim, (w + from_drag) if direction > 0 else (-w + from_drag), 0)
-        self.preview_img = None
-        self._refresh_preview_target(force=True)
         self._animate(fade=False)
 
     def pixmap_for(self, s):
@@ -1474,6 +1544,22 @@ class DynamicIsland(QWidget):
 
     # ------------------------------------------------------------ kecerahan layar
     def _on_brightness(self, value):
+        if self._edge_wait:
+            self._edge_wait = False
+            if value is not None and self.edge_on:
+                self._start_boost(value)
+                return
+        if self._edge_boost:
+            # nilai sebenarnya bisa berbeda (tombol Fn, atau gagal dinaikkan) -> samakan bagian tengah
+            if value is not None and time.time() >= self._bright_until:
+                self.edge.set_dim(EdgeLight.dim_for(self.brightness, value))
+            return
+        restore = self.settings.get("edge_restore")
+        if restore is not None and value is not None:  # sebelumnya mati mendadak saat lampu tepi menyala
+            self.settings.set("edge_restore", None)
+            if value >= 0.97:
+                self._set_brightness(restore)
+                return
         if self._drag == "bright" or time.time() < self._bright_until:
             return
         resized = (value is None) != (self.brightness is None)
@@ -1485,16 +1571,89 @@ class DynamicIsland(QWidget):
 
     def _set_brightness(self, v):
         self.brightness = max(self.bright.MIN, min(1.0, v))
-        self._bright_until = time.time() + 1.5
-        self.bright.set(self.brightness)
+        if self._edge_boost:
+            self.edge.set_dim(EdgeLight.dim_for(self.brightness, 1.0))
+        else:
+            self._bright_until = time.time() + 1.5
+            self.bright.set(self.brightness)
         self.update()
+
+    def _start_boost(self, before):
+        self._edge_boost = True
+        self.brightness = before
+        self.settings.set("edge_restore", before)
+        self.edge.set_dim(EdgeLight.dim_for(before, 1.0))  # gelapkan tengah dulu agar tidak menyilaukan
+        self._bright_until = time.time() + 2.0
+        self.bright.set(1.0)
+        self.update()
+
+    def _end_boost(self, quitting=False):
+        """Kembalikan kecerahan layar ke nilai bagian tengah."""
+        self._edge_wait = False
+        if not self._edge_boost:
+            return
+        self._edge_boost = False
+        if quitting:
+            self.bright.stop(self.brightness)
+        else:
+            self._bright_until = time.time() + 1.5
+            self.bright.set(self.brightness)
+        self.settings.set("edge_restore", None)
 
     def _set_brightness_from_x(self, x):
         r = self._bright_rect
         if r.width() > 0:
             self._set_brightness((x - r.left()) / r.width())
 
-    # ------------------------------------------------------------ pratinjau
+    # ------------------------------------------------------------ lampu tepi layar
+    def set_edge_light(self, on):
+        if on == self.edge_on:
+            return
+        self.edge_on = on
+        self._edge_seen = 0.0
+        if on:
+            self.edge.configure(self.settings.get("edge_level"), self.settings.get("edge_tone"))
+            self.edge.set_dim(0.0)
+            self.edge.turn_on()
+            # beberapa monitor: lampu latar tiap layar tidak bisa dipastikan -> hanya bingkai, tanpa menaikkan
+            if len(QApplication.screens()) == 1:
+                self._edge_wait = True
+                self.bright.refresh()
+        else:
+            self._end_boost()
+            self.edge.turn_off()
+        self.bright.set_active(on or self.mode == self.MODE_EXPANDED)
+        self._animate(fade=False)
+        self.update()
+
+    def _set_edge_level_from_x(self, x):
+        r = self._edge_rect
+        if r.width() > 0:
+            self._set_edge_level((x - r.left()) / r.width())
+
+    def _set_edge_level(self, v):
+        self.settings.data["edge_level"] = max(0.0, min(1.0, v))  # disimpan ke file saat selesai digeser
+        self.edge.configure(self.settings.get("edge_level"), self.settings.get("edge_tone"))
+        self.update()
+
+    def _next_edge_tone(self):
+        tones = list(EdgeLight.TONES)
+        cur = self.settings.get("edge_tone")
+        new = tones[(tones.index(cur) + 1) % len(tones)] if cur in tones else "neutral"
+        self.settings.set("edge_tone", new)
+        self.edge.configure(self.settings.get("edge_level"), new)
+        self.update()
+
+    def _check_edge_light(self, now):
+        """Padam sendiri setelah rapat selesai / kamera ditutup (tidak berlaku jika dinyalakan tanpa keduanya)."""
+        if not self.edge_on:
+            return
+        if any(s["kind"] in MEETING_KINDS or s["kind"] == "camera" for s in self.sessions + self.tool_sessions):
+            self._edge_seen = now
+        elif self._edge_seen and now - self._edge_seen > 15:
+            self.set_edge_light(False)
+
+    # ------------------------------------------------------------ jendela sesi
     def _find_window_for(self, s):
         if not s:
             return 0
@@ -1514,41 +1673,6 @@ class DynamicIsland(QWidget):
             if s.get("exe") and w["exe_name"].lower() == s["exe"]:
                 return w["hwnd"]
         return 0
-
-    @staticmethod
-    def _preview_allowed(s):
-        """Pratinjau hanya jika jendelanya memang menampilkan sesi ini.
-        Lagu dari browser tanpa ekstensi -> jendela browser bisa sedang menampilkan tab lain
-        (mis. Gmail), jadi tidak dipratinjau; cover album sudah cukup."""
-        if not s:
-            return False
-        if s["kind"] in MEETING_KINDS:
-            return True  # tab browser hanya cocok jika tab itu sedang aktif (judul jendela = judul tab)
-        if s.get("thumb") or s["source"] == "browser":
-            return False
-        return (s.get("exe") or "") not in ("chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe")
-
-    def _refresh_preview_target(self, force=False):
-        self._target_next = time.time() + 3
-        if not self.settings.get("preview") or self.quiet or self.mode != self.MODE_EXPANDED:
-            self.preview.set_target(0, False)
-            return
-        cur = self.current()
-        hwnd = self._find_window_for(cur) if self._preview_allowed(cur) else 0
-        if hwnd != self.preview_hwnd:
-            self.preview_hwnd = hwnd
-            self.preview_img = None
-            self._animate(fade=False)
-        self.preview.set_target(hwnd, bool(hwnd))
-
-    def _on_preview(self, hwnd, img):
-        if hwnd != self.preview_hwnd or self.mode != self.MODE_EXPANDED:
-            return
-        old_h = self._preview_height()
-        self.preview_img = None if img.isNull() else img
-        if self._preview_height() != old_h:
-            self._animate(fade=False)
-        self.update()
 
     # ------------------------------------------------------------ daftar aplikasi berjalan
     def open_apps(self):
@@ -1767,6 +1891,9 @@ class DynamicIsland(QWidget):
             elif self.mode == self.MODE_EXPANDED and self._bright_rect.adjusted(-4, -8, 4, 8).contains(e.position()):
                 self._drag = "bright"
                 self._set_brightness_from_x(e.position().x())
+            elif self.mode == self.MODE_EXPANDED and self._edge_rect.adjusted(-4, -8, 4, 8).contains(e.position()):
+                self._drag = "edge"
+                self._set_edge_level_from_x(e.position().x())
             elif self.mode == self.MODE_EXPANDED and self._seek_rect.adjusted(-6, -9, 6, 9).contains(e.position()):
                 self._drag = "seek"
                 self._seek_value = self._seek_from_x(e.position().x())
@@ -1793,6 +1920,9 @@ class DynamicIsland(QWidget):
             return
         if self._drag == "bright":
             self._set_brightness_from_x(e.position().x())
+            return
+        if self._drag == "edge":
+            self._set_edge_level_from_x(e.position().x())
             return
         if self._drag == "seek":
             self._seek_value = self._seek_from_x(e.position().x())
@@ -1828,6 +1958,11 @@ class DynamicIsland(QWidget):
             self._flush_volume()
             return
         if drag == "bright":
+            if self._edge_boost:
+                self.settings.set("edge_restore", self.brightness)
+            return
+        if drag == "edge":
+            self.settings.set("edge_level", self.settings.get("edge_level"))
             return
         if drag == "seek":
             value, self._seek_value = self._seek_value, None
@@ -1879,6 +2014,10 @@ class DynamicIsland(QWidget):
             if self.brightness is not None:
                 self._set_brightness(self.brightness + (0.02 if delta > 0 else -0.02))
             return
+        if self._edge_rect.adjusted(-30, -14, 40, 14).contains(e.position()):
+            self._set_edge_level(self.settings.get("edge_level") + (0.05 if delta > 0 else -0.05))
+            self.settings.set("edge_level", self.settings.get("edge_level"))
+            return
         if len(self.pages) < 2:
             return
         self._wheel_acc += delta
@@ -1896,6 +2035,8 @@ class DynamicIsland(QWidget):
                        lambda: self.set_meeting_mode(not self.meeting_mode))
         menu.addAction(tr("Nyalakan notifikasi") if self.quiet else tr("Matikan notifikasi"),
                        lambda: self.set_quiet(not self.quiet))
+        menu.addAction(tr("Matikan lampu tepi") if self.edge_on else tr("Nyalakan lampu tepi (untuk kamera)"),
+                       lambda: self.set_edge_light(not self.edge_on))
         menu.addAction(language_switch_label(), self.toggle_language)
         menu.addSeparator()
         menu.addAction(tr("Kunci layar"), lock_workstation)
@@ -1932,6 +2073,10 @@ class DynamicIsland(QWidget):
             return self.set_meeting_mode(not self.meeting_mode)
         if name == "bar_power":
             return self.show_power_card()
+        if name in ("edge", "edge#row"):
+            return self.set_edge_light(not self.edge_on)
+        if name == "edge_tone":
+            return self._next_edge_tone()
         if name in ("cap_shot", "cap_rec"):  # mode rapat; tidak bergantung pada pintasan yang dipilih
             self.collapse()
             QTimer.singleShot(450, lambda: self.capture.start("shot" if name == "cap_shot" else "rec"))
@@ -1964,10 +2109,6 @@ class DynamicIsland(QWidget):
                 self.audio.toggle_mute(pid)
             else:
                 self.audio.toggle_master_mute()
-            return
-        if name == "preview":
-            if self.preview_hwnd:
-                winsys.focus_window(self.preview_hwnd)
             return
         if name == "app_back":
             return self.set_mode(self.MODE_EXPANDED)
@@ -2176,6 +2317,7 @@ class DynamicIsland(QWidget):
         self._slider_rect = QRectF()
         self._seek_rect = QRectF()
         self._bright_rect = QRectF()
+        self._edge_rect = QRectF()
         m = self.mode
         if m == self.MODE_EXPANDED:
             self._draw_expanded(p, r)
@@ -2278,10 +2420,11 @@ class DynamicIsland(QWidget):
         cy, cx = 120 + sh, r.width() / 2
         if s["kind"] in MEETING_KINDS:
             desktop = s["source"] == "desktop"
-            # mode rapat: 5 tombol (mic, kamera, share, screenshot, rekam layar); biasa: 3 tombol rapat
-            offs = (-128, -64, 0) if self.meeting_mode else (-60, 0, 60)
+            # mode rapat: 6 tombol (+ screenshot, rekam layar, lampu tepi); biasa: 3 tombol rapat + lampu tepi
+            offs = (-150, -90, -30) if self.meeting_mode else (-90, -30, 30)
             if self.meeting_mode:
-                self._draw_capture_buttons(p, cx, cy, (64, 128))
+                self._draw_capture_buttons(p, cx, cy, (30, 90))
+            self._draw_edge_button(p, cx + (150 if self.meeting_mode else 90), cy)
             for (name, glyph), dx in zip((("mic", G["mic"]), ("cam", G["cam"]), ("share", G["share"])), offs):
                 state = s.get("sharing" if name == "share" else name)
                 enabled = state is not None or desktop or name == "share"
@@ -2295,15 +2438,18 @@ class DynamicIsland(QWidget):
                              bg=bg, slash=slash)
         elif s["kind"] == "camera":
             rec = s.get("recording")
-            self._button(p, "tool_photo", QRectF(cx - 60 - 24, cy - 24, 48, 48), G["camera"], 20,
+            self._button(p, "tool_photo", QRectF(cx - 80 - 24, cy - 24, 48, 48), G["camera"], 20,
                          enabled=not rec, bg=self.pal["chip"])
-            self._button(p, "tool_video", QRectF(cx + 60 - 24, cy - 24, 48, 48),
+            self._button(p, "tool_video", QRectF(cx - 24, cy - 24, 48, 48),
                          G["stop"] if rec else G["record"], 20, bg=RED if rec else self.pal["chip"],
                          color=None if rec else RED)
-            self._text(p, QRectF(cx - 60 - 40, cy + 24, 80, 14), "Ambil foto", self._font(10), self.pal["dim"],
+            self._text(p, QRectF(cx - 80 - 40, cy + 24, 80, 14), "Ambil foto", self._font(10), self.pal["dim"],
                        Qt.AlignCenter)
-            self._text(p, QRectF(cx + 60 - 40, cy + 24, 80, 14), "Stop video" if rec else "Rekam video",
+            self._text(p, QRectF(cx - 40, cy + 24, 80, 14), "Stop video" if rec else "Rekam video",
                        self._font(10), self.pal["dim"], Qt.AlignCenter)
+            self._draw_edge_button(p, cx + 80, cy)
+            self._text(p, QRectF(cx + 80 - 40, cy + 24, 80, 14), "Lampu tepi", self._font(10), self.pal["dim"],
+                       Qt.AlignCenter)
         elif s["kind"] == "recorder":
             rec, paused = s.get("recording"), s.get("paused")
             self._button(p, "tool_record", QRectF(cx - 60 - 24, cy - 24, 48, 48),
@@ -2397,7 +2543,14 @@ class DynamicIsland(QWidget):
         cur["position"], cur["pos_time"] = value, time.time()  # langsung terlihat sebelum status baru datang
         self.update()
 
-    MEETING_LABELS = (("Mikrofon", -128), ("Kamera", -64), ("Share layar", 0), ("Screenshot", 64), ("Rekam layar", 128))
+    MEETING_LABELS = (("Mikrofon", -150), ("Kamera", -90), ("Share layar", -30), ("Screenshot", 30),
+                      ("Rekam layar", 90), ("Lampu tepi", 150))
+
+    def _draw_edge_button(self, p, cx, cy):
+        """Tombol lampu tepi: oranye saat menyala."""
+        on = self.edge_on
+        self._button(p, "edge", QRectF(cx - 24, cy - 24, 48, 48), G["bulb"], 19,
+                     bg=ORANGE if on else self.pal["chip"])
 
     def _draw_capture_buttons(self, p, cx, cy, offsets):
         """Tombol screenshot & rekam layar (mode rapat), lewat Snipping Tool seperti pintasannya."""
@@ -2426,9 +2579,20 @@ class DynamicIsland(QWidget):
         pad = 20
         self._text(p, QRectF(pad - 4, y - 14, 28, 28), G["bright"], self._icon_font(14), self.pal["text"],
                    Qt.AlignCenter)
-        self._text(p, QRectF(pad + 28, y - 11, 78, 22), "Kecerahan", self._font(11, QFont.DemiBold),
+        self._text(p, QRectF(pad + 28, y - 11, 78, 22), "Tengah" if self._edge_boost else "Kecerahan", self._font(11, QFont.DemiBold),
                    self.pal["dim"], Qt.AlignCenter)
         self._bright_rect = self._draw_slider(p, r, y, self.brightness)
+
+    def _draw_edge_row(self, p, r, y):
+        """Saat lampu tepi menyala: tombol padam, warna cahaya, dan ketebalan."""
+        if not self.edge_on:
+            return
+        pad = 20
+        self._button(p, "edge" if "edge" not in self.buttons else "edge#row", QRectF(pad - 4, y - 14, 28, 28),
+                     G["bulb"], 14, color=ORANGE, offset=False)
+        tone = EdgeLight.TONES.get(self.settings.get("edge_tone"), EdgeLight.TONES["neutral"])[0]
+        self._pill_button(p, "edge_tone", QRectF(pad + 28, y - 11, 78, 22), tone, self.pal["chip"], self.pal["text"])
+        self._edge_rect = self._draw_slider(p, r, y, self.settings.get("edge_level"))
 
     def _draw_slider(self, p, r, y, value, muted=False):
         """Batang + persentase, dipakai volume dan kecerahan. Return kotak batangnya."""
@@ -2577,7 +2741,8 @@ class DynamicIsland(QWidget):
                        "Menunggu rapat Meet, Teams atau Zoom…", self._font(12), self.pal["dim"])
             self._text(p, QRectF(pad + 52, 64, r.width() - 2 * pad - 52, 16),
                        "Mati sendiri setelah rapat selesai.", self._font(11), self.pal["faint"])
-            self._draw_capture_buttons(p, r.width() / 2, 120, (-32, 32))
+            self._draw_capture_buttons(p, r.width() / 2, 120, (-64, 0))
+            self._draw_edge_button(p, r.width() / 2 + 64, 120)
         else:
             now = datetime.now()
             self._text(p, QRectF(pad, 14, r.width() - 2 * pad, 56), now.strftime("%H:%M"),
@@ -2594,37 +2759,26 @@ class DynamicIsland(QWidget):
         if self.meeting_mode:
             cx = r.width() / 2
             labels = (self.MEETING_LABELS if cur and cur["kind"] in MEETING_KINDS
-                      else (("Screenshot", -32), ("Rekam layar", 32)))
+                      else (("Screenshot", -64), ("Rekam layar", 0), ("Lampu tepi", 64)))
             for label, dx in labels:
-                self._text(p, QRectF(cx + dx - 32, 147, 64, 14), label, self._font(10), self.pal["dim"],
+                self._text(p, QRectF(cx + dx - 37, 147, 74, 14), label, self._font(10), self.pal["dim"],
                            Qt.AlignCenter)
             self._draw_volume(p, r, 182)  # volume tetap bisa diatur selama rapat
             self._draw_brightness(p, r, 212)
-            y, ph = 198 + self._bright_h(), 0
+            self._draw_edge_row(p, r, 212 + self._bright_h())
+            y = 198 + self._sliders_h()
         elif self.quiet:
             self._draw_brightness(p, r, 166 + self._seek_h())
-            y, ph = 150 + self._seek_h() + self._bright_h(), 0
+            self._draw_edge_row(p, r, 166 + self._seek_h() + self._bright_h())
+            y = 150 + self._seek_h() + self._sliders_h()
         else:
             sh = self._seek_h()
             self._draw_volume(p, r, 170 + sh)
             self._draw_brightness(p, r, 200 + sh)
-            sh += self._bright_h()
+            self._draw_edge_row(p, r, 200 + sh + self._bright_h())
+            sh += self._sliders_h()
             self._draw_launchers(p, r, 194 + sh)
             y = 192 + sh + self.LAUNCH_ROW_H * self._launch_rows()
-            ph = self._preview_height()
-        self._preview_rect = QRectF()
-        if ph:
-            img = self.preview_img
-            pw = ph * img.width() / img.height()
-            rect = QRectF((r.width() - pw) / 2, y, pw, ph)
-            clip = QPainterPath()
-            clip.addRoundedRect(rect, 10, 10)
-            p.save()
-            p.setClipPath(clip, Qt.IntersectClip)
-            p.drawImage(rect, img)
-            p.restore()
-            self.buttons["preview"] = rect
-            y += ph + 10
 
         if n > 1:
             dot, gap = 6, 7
@@ -3182,7 +3336,6 @@ class ControlPanel(QWidget):
         cl.addWidget(self.cb_quiet)
         for key, label in (("hover_expand", tr("Membesar otomatis saat kursor di atas island")),
                            ("dim_when_inactive", tr("Transparan 50% saat aplikasi lain aktif")),
-                           ("preview", tr("Pratinjau jendela aplikasi (mis. Meet, gambar) saat island terbuka")),
                            ("show_stats", tr("Tampilkan CPU / RAM")),
                            ("notify_media", tr("Notifikasi saat lagu berganti")),
                            ("notify_battery", tr("Notifikasi charger dan baterai lemah"))):
@@ -3335,8 +3488,6 @@ class ControlPanel(QWidget):
             if extra:
                 extra(v)
             self.island._update_idle_opacity()
-            if key == "preview":
-                self.island._refresh_preview_target(force=True)
             self.island.update()
         cb.toggled.connect(changed)
         return cb
@@ -3785,6 +3936,7 @@ def main():
     island.show()
     audio.start()
     island.bright.start()
+    app.aboutToQuit.connect(lambda: (island._end_boost(quitting=True), island.edge.turn_off()))
     hub.start()
     if settings.first_run:
         # pertama kali dibuka setelah instalasi: pilih pintasan dulu

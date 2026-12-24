@@ -46,6 +46,7 @@
 
 **Also included:**
 
+- 💡 **Edge light**: the edges of your screen light up like a ring light, so your face is clearer on camera in meetings or in the Camera app. Adjustable color and width, and clicks still pass through to the app behind it.
 - 📸 **Screenshots & screen recording** with the built-in Windows Snipping Tool. When done, **Copy / Open / Folder** buttons appear.
 - 🎙️ **Camera & Sound Recorder**: take photos, record video, start/pause/stop voice recordings right from the island.
 - 🌐 **English & Bahasa Indonesia**: switch with one click from Settings, the shortcuts window, the island's right-click menu or the tray icon.
@@ -81,7 +82,7 @@ The island sits at the top center of your screen. Nothing playing → it shows t
 | **Double-click** a moved island | Back to top center |
 | **‹ › arrows** or **scroll** over the controls | Switch between apps (music, meetings, camera, …) |
 | **Click / drag the red bar** | Jump to a position in the video/song · scroll on the bar = ±5 seconds |
-| **Right-click** the island | Menu: settings, running apps, move to center, meeting mode, notifications, language, lock screen, shut down, hide, quit |
+| **Right-click** the island | Menu: settings, running apps, move to center, meeting mode, notifications, edge light, language, lock screen, shut down, hide, quit |
 
 | Shortcut | Action |
 |---|---|
@@ -107,9 +108,19 @@ The island sits at the top center of your screen. Nothing playing → it shows t
 
 - **Automatic:** when a Meet/Teams/Zoom meeting is detected, the island asks *“Switch to meeting mode?”*: choose **Meeting mode** or **No**. It asks only once per meeting and the question disappears after 40 seconds.
 - **Manual:** click the **👥** icon in the bottom row, right-click the island → *Enter meeting mode*, or use Settings.
-- In meeting mode the island shows only **Microphone · Camera · Share screen · Screenshot · Screen record** and **volume** and **brightness** sliders. Screenshot & screen record are available even if you didn't pick those shortcuts. Media notifications and notification cards are hidden.
+- In meeting mode the island shows only **Microphone · Camera · Share screen · Screenshot · Screen record · Edge light** and **volume** and **brightness** sliders. Screenshot & screen record are available even if you didn't pick those shortcuts. Media notifications and notification cards are hidden.
 - Meeting mode turns off by itself about 15 seconds after the meeting ends. Click the green **👥** to leave earlier.
 - Don't want to be asked? Turn off *Offer meeting mode when a meeting starts* in Settings.
+
+### Edge light 💡
+
+- Click **💡 Edge light** on a meeting page, in meeting mode or on the Camera page. You can also right-click the island → *Turn on edge light*.
+- While it's on, a settings row appears: click **Cool / Neutral / Warm** to change the light color, and drag the slider to make the frame wider.
+- Maximized apps shrink to fit inside the frame so nothing is covered, and fill the screen again when you turn the light off. Windows that aren't maximized and full-screen apps (F11, video) don't adjust.
+- Only the edges get bright: the light goes to full automatically while the center stays at its original brightness. The brightness slider becomes **Center** and only affects the center. Your screen brightness goes back to normal when you turn the light off.
+- With more than one monitor, or a screen whose brightness can't be controlled, the frame still appears but is only as bright as the screen currently is.
+- Move the pointer to the edge of the screen and the light dims for a moment so you can see what's behind it.
+- The light doesn't appear in screenshots or screen sharing (Windows 10 version 2004 or later), and turns off by itself about 15 seconds after the meeting ends or Camera is closed.
 
 ### Changing the language 🌐
 

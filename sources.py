@@ -79,7 +79,7 @@ def friendly_app_name(app_id):
 
 
 def guess_exe(app_id):
-    """Tebak nama proses dari app id Windows Media (untuk volume & pratinjau)."""
+    """Tebak nama proses dari app id Windows Media (untuk volume)."""
     base = app_id.split("!")[-1]
     if base.lower().endswith(".exe"):
         return base.lower()
